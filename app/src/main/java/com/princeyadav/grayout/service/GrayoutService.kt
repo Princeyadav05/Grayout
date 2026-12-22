@@ -47,6 +47,10 @@ class GrayoutService : Service() {
     private var currentInterval = 0
     private var hasReceivedStartCommand = false
     private var countdownTargetElapsedMs = 0L
+        set(value) {
+            field = value
+            _restoreAtElapsed.value = value.takeIf { it > 0L }
+        }
 
     // Read by the detector's background poll thread (isScreenOn), written on the main
     // thread from screenReceiver, so it must be @Volatile for cross-thread visibility.
@@ -230,6 +234,14 @@ class GrayoutService : Service() {
             hasReceivedStartCommand = true
             currentInterval = interval
 
+            when (intent?.action) {
+                ACTION_RESTORE_NOW -> if (!exclusionPrefs.isExcludedAppActive() && grayscaleManager.setGrayscale(true)) {
+                    cancelEnforcementAlarm()
+                    countdownTargetElapsedMs = 0L
+                }
+                ACTION_EXTEND_COLOR -> extendCountdown(interval)
+            }
+
             // Catches uninstalls that happened while this service wasn't running.
             exclusionPrefs.removeUninstalledPackages(::isInstalled)
             val excludedCount = exclusionPrefs.getExcludedCount()
@@ -310,6 +322,16 @@ class GrayoutService : Service() {
             if (excludedCount > 0 && isScreenInteractive) detector.start()
             else detector.stop(rememberPackage = excludedCount > 0)
             return START_STICKY
+        }
+    }
+
+    /** Moves the saved deadline; the rest of onStartCommand re-reads it, re-arms and updates the notification. */
+    private fun extendCountdown(interval: Int) {
+        val saved = enforcementAlarmState().deadline(bootCount(), interval) ?: return
+        val extended = maxOf(saved, SystemClock.elapsedRealtime()) + EXTEND_COLOR_MS
+        // Past the end of a schedule-only window there would be no restore at all, so keep the current one.
+        if (autoRestoreAllowedAt(restoreWallMillis(extended))) {
+            scheduleEnforcementAlarmAtElapsed(this, extended, interval)
         }
     }
 
@@ -395,10 +417,17 @@ class GrayoutService : Service() {
             .setOngoing(true)
 
         if (countdownTarget != null && countdownTarget > SystemClock.elapsedRealtime()) {
+            val targetWall = restoreWallMillis(countdownTarget)
             val targetTime = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
-                .format(java.util.Date(System.currentTimeMillis() + countdownTarget - SystemClock.elapsedRealtime()))
+                .format(java.util.Date(targetWall))
+            // The system draws the running countdown, so it costs the app no updates.
             builder.setContentText("Grayscale comes back around $targetTime")
-                .setShowWhen(false)
+                .setWhen(targetWall)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+                .addAction(0, "Turn on now", serviceAction(ACTION_RESTORE_NOW))
+                .addAction(0, "5 more min", serviceAction(ACTION_EXTEND_COLOR))
         } else if (waiting) {
             builder.setContentText(
                 if (hasScheduleCoverage()) "Grayscale comes back with the next schedule"
@@ -417,6 +446,10 @@ class GrayoutService : Service() {
 
         return builder.build()
     }
+
+    private fun serviceAction(action: String): PendingIntent = PendingIntent.getForegroundService(
+        this, 0, Intent(this, GrayoutService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
+    )
 
     private fun updateNotification(countdownTarget: Long?, waiting: Boolean = false) {
         val manager = getSystemService(NotificationManager::class.java)
@@ -464,12 +497,20 @@ class GrayoutService : Service() {
          */
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+        private val _restoreAtElapsed = MutableStateFlow<Long?>(null)
+
+        /** Elapsed-realtime moment automatic restore turns grayscale back on, or null with no countdown. */
+        val restoreAtElapsed: StateFlow<Long?> = _restoreAtElapsed.asStateFlow()
+
         const val CHANNEL_ID = "grayout_service"
         const val NOTIFICATION_ID = 1
         const val EXTRA_INTERVAL = "enforcement_interval_minutes"
         // Only UI/tile intents carry an interval. Other starts read the saved one,
         // so they can't reset a surviving countdown on the first service command.
         const val EXTRA_USER_INTERVAL_CHANGE = "user_interval_change"
+        private const val ACTION_RESTORE_NOW = "com.princeyadav.grayout.RESTORE_NOW"
+        private const val ACTION_EXTEND_COLOR = "com.princeyadav.grayout.EXTEND_COLOR"
+        private const val EXTEND_COLOR_MS = 5 * 60_000L
         const val ACTION_ENFORCEMENT_TICK = "com.princeyadav.grayout.ENFORCEMENT_TICK"
         // internal so EnforcementAlarmReceiver (via scheduleEnforcementAlarm) can
         // reschedule a retry on the same PendingIntent after a failed tick.

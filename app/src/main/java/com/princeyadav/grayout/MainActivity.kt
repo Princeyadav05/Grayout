@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
             },
             ioDispatcher = Dispatchers.IO,
             serviceRunning = GrayoutService.isRunning,
+            restoreAtElapsed = GrayoutService.restoreAtElapsed,
             onEnforcementIntervalChanged = { interval ->
                 applicationContext.startForegroundService(
                     Intent(applicationContext, GrayoutService::class.java)

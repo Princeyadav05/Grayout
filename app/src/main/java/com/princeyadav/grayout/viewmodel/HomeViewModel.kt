@@ -49,6 +49,8 @@ class HomeViewModel(
     private val is24HourFormat: () -> Boolean = { false },
     private val notificationsAllowed: () -> Boolean = { true },
     private val onRestoreSettingsChanged: () -> Unit = {},
+    /** Elapsed-realtime moment automatic restore turns grayscale back on, or null with no countdown. */
+    val restoreAtElapsed: StateFlow<Long?> = MutableStateFlow(null),
 ) : ViewModel() {
 
     private val _isGrayscaleOn = MutableStateFlow(false)
@@ -257,6 +259,7 @@ class HomeViewModelFactory(
     private val is24HourFormat: () -> Boolean,
     private val notificationsAllowed: () -> Boolean,
     private val onRestoreSettingsChanged: () -> Unit,
+    private val restoreAtElapsed: StateFlow<Long?>,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -271,6 +274,7 @@ class HomeViewModelFactory(
             is24HourFormat = is24HourFormat,
             notificationsAllowed = notificationsAllowed,
             onRestoreSettingsChanged = onRestoreSettingsChanged,
+            restoreAtElapsed = restoreAtElapsed,
         ) as T
     }
 }
