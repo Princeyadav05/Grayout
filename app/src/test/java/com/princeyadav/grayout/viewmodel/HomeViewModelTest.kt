@@ -1,5 +1,6 @@
 package com.princeyadav.grayout.viewmodel
 
+import androidx.lifecycle.ViewModelStore
 import app.cash.turbine.test
 import com.princeyadav.grayout.data.ScheduleDao
 import com.princeyadav.grayout.data.ScheduleRepository
@@ -583,4 +584,105 @@ class HomeViewModelTest {
         endTimeMinute = 0,
     )
 
+    @Test
+    fun `toggle shows the new state before the write runs`() = runTest {
+        val home = vm()
+
+        home.toggleGrayscale()
+
+        assertTrue(home.isGrayscaleOn.value)
+        assertEquals(0, grayscale.setGrayscaleCallCount)
+    }
+
+    @Test
+    fun `rapid double tap ends where it started and triple tap ends flipped`() = runTest {
+        val home = vm()
+
+        repeat(2) { home.toggleGrayscale() }
+        assertFalse(home.isGrayscaleOn.value)
+        advanceUntilIdle()
+        assertFalse(home.isGrayscaleOn.value)
+        assertFalse(grayscale.grayscaleEnabled)
+
+        repeat(3) { home.toggleGrayscale() }
+        assertTrue(home.isGrayscaleOn.value)
+        advanceUntilIdle()
+        assertTrue(home.isGrayscaleOn.value)
+        assertTrue(grayscale.grayscaleEnabled)
+    }
+
+    @Test
+    fun `a tap during a write is written after it and wins`() = runTest {
+        val home = vm()
+        grayscale.duringWrite = {
+            grayscale.duringWrite = {}
+            home.toggleGrayscale()
+        }
+
+        home.toggleGrayscale()
+        advanceUntilIdle()
+
+        assertEquals(2, grayscale.setGrayscaleCallCount)
+        assertFalse(home.isGrayscaleOn.value)
+        assertFalse(grayscale.grayscaleEnabled)
+    }
+
+    @Test
+    fun `failed write rolls the switch back and shows the failure`() = runTest {
+        val home = vm()
+        grayscale.failWrites = true
+
+        home.toggleGrayscale()
+        assertTrue(home.isGrayscaleOn.value)
+        advanceUntilIdle()
+
+        assertFalse(home.isGrayscaleOn.value)
+        assertEquals(true, home.toggleFailedTarget.value)
+    }
+
+    @Test
+    fun `observer refresh during a write does not flick the switch back`() = runTest {
+        val home = vm()
+
+        home.toggleGrayscale()
+        home.refreshGrayscaleStateFromSystem() // The system still holds the old state.
+        assertTrue(home.isGrayscaleOn.value)
+
+        advanceUntilIdle()
+        assertTrue(home.isGrayscaleOn.value)
+    }
+
+    @Test
+    fun `outside change during a write shows when the write ends`() = runTest {
+        val home = vm()
+        grayscale.duringWrite = {
+            grayscale.grayscaleEnabled = false // A schedule end, right after our write.
+            home.refreshGrayscaleStateFromSystem()
+        }
+
+        home.toggleGrayscale()
+        advanceUntilIdle()
+        assertFalse(home.isGrayscaleOn.value)
+
+        grayscale.grayscaleEnabled = true
+        home.refreshGrayscaleStateFromSystem()
+        assertTrue(home.isGrayscaleOn.value)
+    }
+
+    @Test
+    fun `leaving the screen mid-write still writes the last tap`() = runTest {
+        val home = vm()
+        val store = ViewModelStore().apply { put("home", home) }
+        grayscale.duringWrite = {
+            grayscale.duringWrite = {}
+            home.toggleGrayscale()
+            store.clear()
+        }
+
+        home.toggleGrayscale()
+        advanceUntilIdle()
+
+        assertEquals(2, grayscale.setGrayscaleCallCount)
+        assertFalse(grayscale.grayscaleEnabled)
+    }
 }
