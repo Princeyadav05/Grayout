@@ -84,29 +84,32 @@ data class ColorEnd(val wallMillis: Long, val grayReturns: Boolean)
 
 /**
  * A schedule boundary up to [restoreWallMillis] decides the screen before the countdown does. Gray comes
- * on at a start, and at an end that another schedule still covers. Any other end cancels a break, and
- * with automatic restore off nothing brings gray back after it.
+ * on at a start, and at an end that another schedule still covers. Any other end cancels a break. Then
+ * automatic restore starts its own countdown, unless it is off or only works during schedules.
  */
 internal fun colorEnd(
     restoreWallMillis: Long,
     boundary: ArmedScheduleAlarm?,
     interval: Int,
+    onlyDuringSchedules: Boolean,
     inWindowAt: (Long) -> Boolean,
 ): ColorEnd {
     val boundaryMillis = boundary?.triggerMillis?.takeIf { it <= restoreWallMillis }
     return when {
         boundaryMillis == null -> ColorEnd(restoreWallMillis, grayReturns = true)
         boundary.isStart || inWindowAt(boundaryMillis) -> ColorEnd(boundaryMillis, grayReturns = true)
-        interval <= 0 -> ColorEnd(boundaryMillis, grayReturns = false)
-        else -> ColorEnd(restoreWallMillis, grayReturns = true)
+        interval <= 0 || onlyDuringSchedules -> ColorEnd(boundaryMillis, grayReturns = false)
+        else -> ColorEnd(boundaryMillis + interval * 60_000L, grayReturns = true)
     }
 }
 
-internal fun Context.colorEndOf(countdownElapsed: Long): ColorEnd {
+/** Only a break can be cut short like this; a normal countdown keeps its own time. */
+internal fun Context.colorEndOf(restoreWallMillis: Long): ColorEnd {
     val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
+    val restore = EnforcementPrefs(prefs)
     return colorEnd(
-        restoreWallMillis(countdownElapsed), ScheduleAlarmState(prefs).read(),
-        EnforcementPrefs(prefs).getInterval(), ::inScheduleWindowAt,
+        restoreWallMillis, ScheduleAlarmState(prefs).read().takeIf { isOnColorBreak() },
+        restore.getInterval(), restore.isOnlyDuringSchedules(), ::inScheduleWindowAt,
     )
 }
 

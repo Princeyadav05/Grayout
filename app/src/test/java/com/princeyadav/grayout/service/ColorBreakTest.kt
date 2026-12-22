@@ -292,12 +292,12 @@ class ColorBreakTest {
     }
 
     /** A countdown due at 1000, with the next schedule boundary at [at]. */
-    private fun endWith(at: Long, isStart: Boolean, interval: Int = 0, covered: Boolean = false): ColorEnd {
+    private fun endWith(at: Long, isStart: Boolean, interval: Int = 0, covered: Boolean = false, onlyDuring: Boolean = false): ColorEnd {
         val local = LocalDateTime.parse("2026-04-13T09:00")
         val boundary = ArmedScheduleAlarm(
             "g", 1, if (isStart) at else 0, if (isStart) at + 1 else at, isStart, local, local.plusHours(1), "UTC",
         )
-        return colorEnd(1_000, boundary, interval) { covered }
+        return colorEnd(1_000, boundary, interval, onlyDuring) { covered }
     }
 
     @Test
@@ -306,7 +306,7 @@ class ColorBreakTest {
         // At the same moment the schedule end wins, whichever alarm comes first.
         assertEquals(ColorEnd(1_000, grayReturns = false), endWith(1_000, isStart = false))
         assertEquals(ColorEnd(1_000, grayReturns = true), endWith(1_001, isStart = false))
-        assertEquals(ColorEnd(1_000, grayReturns = true), colorEnd(1_000, null, 0) { false })
+        assertEquals(ColorEnd(1_000, grayReturns = true), colorEnd(1_000, null, 0, false) { false })
     }
 
     @Test
@@ -319,8 +319,9 @@ class ColorBreakTest {
     }
 
     @Test
-    fun `restore on - a schedule end does not promise that color stays`() {
-        assertEquals(ColorEnd(1_000, grayReturns = true), endWith(900, isStart = false, interval = 5))
+    fun `restore on - its own countdown starts at the schedule end, unless it needs a schedule`() {
+        assertEquals(ColorEnd(900 + 5 * MINUTE, grayReturns = true), endWith(900, isStart = false, interval = 5))
+        assertEquals(ColorEnd(900, grayReturns = false), endWith(900, isStart = false, interval = 5, onlyDuring = true))
     }
 
     private companion object {
