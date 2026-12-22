@@ -235,10 +235,7 @@ class GrayoutService : Service() {
             currentInterval = interval
 
             when (intent?.action) {
-                ACTION_RESTORE_NOW -> if (!exclusionPrefs.isExcludedAppActive() && grayscaleManager.setGrayscale(true)) {
-                    cancelEnforcementAlarm()
-                    countdownTargetElapsedMs = 0L
-                }
+                ACTION_RESTORE_NOW -> restoreNow(interval)
                 ACTION_EXTEND_COLOR -> extendCountdown(interval)
             }
 
@@ -322,6 +319,18 @@ class GrayoutService : Service() {
             if (excludedCount > 0 && isScreenInteractive) detector.start()
             else detector.stop(rememberPackage = excludedCount > 0)
             return START_STICKY
+        }
+    }
+
+    /** A tap can arrive after its countdown ended, so both actions need a live one. */
+    private fun restoreNow(interval: Int) {
+        if (enforcementAlarmState().deadline(bootCount(), interval) == null || exclusionPrefs.isExcludedAppActive()) return
+        if (grayscaleManager.setGrayscale(true)) {
+            cancelEnforcementAlarm()
+            countdownTargetElapsedMs = 0L
+        } else {
+            // The receiver retries the write and says so when the permission is gone.
+            scheduleEnforcementAlarmAtElapsed(this, SystemClock.elapsedRealtime(), interval)
         }
     }
 
@@ -427,7 +436,9 @@ class GrayoutService : Service() {
                 .setUsesChronometer(true)
                 .setChronometerCountDown(true)
                 .addAction(0, "Turn on now", serviceAction(ACTION_RESTORE_NOW))
-                .addAction(0, "5 more min", serviceAction(ACTION_EXTEND_COLOR))
+            if (autoRestoreAllowedAt(targetWall + EXTEND_COLOR_MS)) {
+                builder.addAction(0, "5 more min", serviceAction(ACTION_EXTEND_COLOR))
+            }
         } else if (waiting) {
             builder.setContentText(
                 if (hasScheduleCoverage()) "Grayscale comes back with the next schedule"
