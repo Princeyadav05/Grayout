@@ -17,6 +17,7 @@
 - Per-app exclusions (pause grayscale while an excluded app is in the foreground)
 - Day and time schedules (Room-backed)
 - Quick Settings tiles (grayscale toggle, enforcement cycle)
+- Launcher shortcuts (switch grayscale, open Kept in color)
 - Screens: Home, Schedules, Schedule editor, Exclusion list, Settings
 - No WorkManager. Enforcement ticks and schedule events run on AlarmManager.
 
@@ -28,7 +29,8 @@
 - State hoisting: keep business state out of composables and in ViewModels (small local UI state, like a sheet's open flag, is fine).
 - Use StateFlow (not LiveData) for observable state.
 - Single locale (English). UI copy is written inline in composables; there is no
-  string-resource localization and none is planned. `strings.xml` holds only `app_name`.
+  string-resource localization and none is planned. `strings.xml` holds only `app_name`
+  and the launcher shortcut labels, which Android reads only from resources.
 
 ## Architecture Rules
 - MVVM: Screen (Composable) → ViewModel → Service/Manager

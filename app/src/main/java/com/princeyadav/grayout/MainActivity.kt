@@ -135,6 +135,13 @@ class MainActivity : ComponentActivity() {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route
 
+                LaunchedEffect(Unit) {
+                    // Not on recreation: the restored back stack already has the list.
+                    if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_OPEN_KEPT_IN_COLOR, false)) {
+                        navController.navigate(Routes.EXCLUSION_LIST)
+                    }
+                }
+
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = GrayoutTheme.colors.bg,
@@ -201,5 +208,10 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         contentResolver.unregisterContentObserver(grayscaleObserver)
+    }
+
+    private companion object {
+        /** Set by the "Kept in color" launcher shortcut in res/xml/shortcuts.xml. */
+        const val EXTRA_OPEN_KEPT_IN_COLOR = "open_kept_in_color"
     }
 }

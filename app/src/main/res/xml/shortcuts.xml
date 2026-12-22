@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="toggle_grayscale"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_toggle">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.princeyadav.grayout.ToggleActivity"
+            android:targetPackage="com.princeyadav.grayout" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="kept_in_color"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_kept_in_color">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.princeyadav.grayout.MainActivity"
+            android:targetPackage="com.princeyadav.grayout">
+            <extra
+                android:name="open_kept_in_color"
+                android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>
