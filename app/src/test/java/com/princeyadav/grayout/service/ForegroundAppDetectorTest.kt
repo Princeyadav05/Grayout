@@ -259,6 +259,19 @@ class ForegroundAppDetectorTest {
     }
 
     @Test
+    fun `the lock screen ends a session that started in color, also after a screen-off`() {
+        exclusionPrefs.addExcludedPackage("com.excluded")
+        enforcementPrefs.setInterval(5)
+        exclusionPrefs.setExcludedAppActive(true)
+        val detector = detector(isKeyguardLocked = { true })
+
+        detector.tickOnce()
+
+        assertFalse(exclusionPrefs.isExcludedAppActive())
+        assertEquals(1, endedCount)
+    }
+
+    @Test
     fun `an app over the lock screen keeps color while it switches its own screens`() {
         exclusionPrefs.addExcludedPackage("com.camera")
         grayscale.grayscaleEnabled = true

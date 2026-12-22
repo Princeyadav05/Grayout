@@ -8,7 +8,6 @@ import kotlinx.coroutines.launch
 
 const val POLL_INTERVAL_MS = 1_000L
 private const val ACCESS_CHECK_MS = 5_000L
-private const val LOCKED_RESTART_LOOKBACK_MS = 10 * 60_000L
 private const val COVERING_RECHECK_MS = 300L
 
 /**
@@ -172,7 +171,7 @@ class ForegroundAppDetector(
      * before the last wake. A service restarted while locked never saw the wake, so it looks further
      * back. Either way the history check drops anything from before the lock.
      */
-    private var lockedSearchFrom = wallMs() - LOCKED_RESTART_LOOKBACK_MS
+    private var lockedSearchFrom = wallMs() - RECOVERY_LOOKBACK_MS
     private var screenWasOff = false
 
     /** The app seen over the lock screen, and whether the last read missed it. Guarded by [GrayscaleStateLock]. */
@@ -214,6 +213,7 @@ class ForegroundAppDetector(
             if (!isScreenOn()) {
                 screenWasOff = true
                 coveringApp = null
+                coveringMissed = false
             }
             if (!rememberPackage) lastKnownPkg = null
         }
@@ -267,7 +267,7 @@ class ForegroundAppDetector(
             if (checkKeyguard || (read != null && read != lastKnownPkg)) changedAt = now
             waitingForUnlock = false
             // Unlocking under the covering app sends no new resume for it.
-            coveringApp?.let { lastKnownPkg = it }
+            if (!coveringMissed) coveringApp?.let { lastKnownPkg = it }
             coveringApp = null
             if (read != null) lastKnownPkg = read
             val pkg = lastKnownPkg
@@ -294,8 +294,8 @@ class ForegroundAppDetector(
             }
             coveringMissed = false
             if (covering == null) {
-                // Closing the covering app is a normal exit. Otherwise only make sure the lock screen is gray.
-                if (coveringApp != null) endSession() else preGrayOnScreenOff(exclusionPrefs, grayscale)
+                // Only the lock screen shows, so any session is over, also one from before a screen-off.
+                endSession()
             } else if (covering != ownPackage) {
                 applySample(covering, isExcluded)
             }
