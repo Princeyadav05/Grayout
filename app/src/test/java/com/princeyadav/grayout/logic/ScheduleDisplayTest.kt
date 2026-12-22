@@ -48,7 +48,11 @@ class ScheduleDisplayTest {
             schedule(2, "Off", "MON", 9, 12, enabled = false),
             schedule(3, "Night", "SUN", 22, 10), // Sunday's overnight window runs into Monday morning
         )
-        val active = activeScheduleLines(schedules, Instant.parse("2026-04-13T09:30:00Z"), utc)
+        val now = Instant.parse("2026-04-13T09:30:00Z")
+        val active = activeScheduleLines(schedules, now, utc)
+        val today = todayState(schedules, now, utc)
+        assertEquals(active, today.active)
+        assertEquals(active.first(), today.line)
         assertEquals(listOf("Focus", "Night"), active.map { it.name })
         assertEquals(
             "Focus until 11:00 AM, Night until 10:00 AM",

@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.princeyadav.grayout.data.ScheduleRepository
-import com.princeyadav.grayout.logic.isCurrentlyFiring
 import com.princeyadav.grayout.logic.TodayState
 import com.princeyadav.grayout.logic.nextScheduleLineChange
 import com.princeyadav.grayout.logic.schedulesOverlap
@@ -58,10 +57,9 @@ class ScheduleViewModel(
                 val reading = clock()
                 val now = reading.instant()
                 val zone = reading.zone
-                _firingScheduleIds.value = currentSchedules
-                    .filter { isCurrentlyFiring(it, now, zone) }
-                    .mapTo(mutableSetOf()) { it.id }
-                _today.value = todayState(currentSchedules, now, zone)
+                val today = todayState(currentSchedules, now, zone)
+                _firingScheduleIds.value = today.active.mapTo(mutableSetOf()) { it.scheduleId }
+                _today.value = today
 
                 // Each row needs its own boundary (per-schedule, instant-based), and the
                 // Today strip's now marker and date move every minute while visible.
