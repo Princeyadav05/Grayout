@@ -324,8 +324,11 @@ class GrayoutService : Service() {
 
     /** A tap can arrive after its countdown ended, so both actions need a live one. */
     private fun restoreNow(interval: Int) {
-        if (enforcementAlarmState().deadline(bootCount(), interval) == null || exclusionPrefs.isExcludedAppActive()) return
-        if (grayscaleManager.setGrayscale(true)) {
+        if (enforcementAlarmState().deadline(bootCount(), interval) == null) return
+        val inKeptApp = exclusionPrefs.isExcludedAppActive()
+        // The kept app stays in color; gray comes back when the user leaves it.
+        if (inKeptApp) exclusionPrefs.setWasGrayscaleOnBeforeExclusion(true)
+        if (inKeptApp || grayscaleManager.setGrayscale(true)) {
             cancelEnforcementAlarm()
             countdownTargetElapsedMs = 0L
         } else {
