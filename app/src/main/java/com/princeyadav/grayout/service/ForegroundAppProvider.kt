@@ -13,30 +13,9 @@ import android.content.Context
 interface ForegroundAppProvider {
 
     /**
-     * The package of the most recently foregrounded app, or `null` if it cannot
-     * be determined (empty query window or usage access not granted).
-     *
-     * Contract:
-     *
-     * 1. **Own-package passthrough.** This returns the true latest
-     *    `MOVE_TO_FOREGROUND` package **verbatim, including this app's own
-     *    package** (`com.princeyadav.grayout`). It must NOT skip the own package
-     *    and must NOT substitute a previously-seen package for an own-package
-     *    event. Carrying a last-known package forward across *empty* reads is the
-     *    detector's job ([ForegroundAppDetector.tickOnce]); [nextExclusionTransition]
-     *    is the single place that maps own -> [ExclusionTransition.None].
-     *    Substituting here could resurface a stale *excluded* package and trigger
-     *    a premature `Exit` (re-graying) while the user is looking at Grayout.
-     *
-     * 2. **Null contract.** Returns `null` on an empty query window or when usage
-     *    access is denied, so the detector maps it to [ExclusionTransition.None]
-     *    and never crashes. Detection latency is ~2-4s (UsageStats flush lag).
-     *
-     * 3. **Lock-screen-after-SCREEN_ON.** A poll fired right after
-     *    `ACTION_SCREEN_ON` may run while the keyguard is still up. `queryEvents`
-     *    still reports the last real foreground app (the keyguard does not emit
-     *    `MOVE_TO_FOREGROUND`), so the detector's last-known-package + own/None
-     *    handling prevent a spurious `Exit` on the lock screen.
+     * Return the latest foreground package, including our own, or null on an
+     * empty or denied read. The detector gates reads on the keyguard, carries
+     * the last known package and decides when to end an exclusion.
      */
     fun currentForegroundPackage(): String?
 }

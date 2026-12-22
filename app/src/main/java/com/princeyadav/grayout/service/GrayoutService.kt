@@ -1,6 +1,7 @@
 package com.princeyadav.grayout.service
 
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -99,7 +100,7 @@ class GrayoutService : Service() {
                     // suppressing a previously-on grayscale, re-assert it now and reset
                     // the FSM so it re-enters cleanly on the next screen-on.
                     preGrayOnScreenOff(exclusionPrefs, grayscaleManager)
-                    detector.stop()
+                    detector.stop(screenOff = true)
                 }
             }
         }
@@ -132,6 +133,7 @@ class GrayoutService : Service() {
             GrayscaleManager.DALTONIZER_MODE_URI, false, grayscaleObserver
         )
 
+        val keyguard = getSystemService(KeyguardManager::class.java)
         detector = ForegroundAppDetector(
             provider = UsageStatsForegroundProvider(this),
             exclusionPrefs = exclusionPrefs,
@@ -144,6 +146,7 @@ class GrayoutService : Service() {
             onExclusionEnded = { handler.post { handleExclusionEnded() } },
             scope = detectorScope,
             isScreenOn = { isScreenInteractive },
+            isKeyguardLocked = { keyguard.isKeyguardLocked },
             hasUsageAccess = { UsageAccess.isGranted(this) },
         )
 
@@ -211,7 +214,7 @@ class GrayoutService : Service() {
                 cancelEnforcementAlarm()
                 countdownTargetElapsedMs = 0L
                 startForeground(NOTIFICATION_ID, buildNotification(0, exclusionOnly = true))
-                if (isScreenInteractive) detector.start() else detector.stop()
+                if (isScreenInteractive) detector.start() else detector.stop(screenOff = true)
                 return START_STICKY
             }
 
@@ -266,7 +269,8 @@ class GrayoutService : Service() {
                 }
             }
 
-            if (excludedCount > 0 && isScreenInteractive) detector.start() else detector.stop()
+            if (excludedCount > 0 && isScreenInteractive) detector.start()
+            else detector.stop(screenOff = excludedCount > 0)
             return START_STICKY
         }
     }

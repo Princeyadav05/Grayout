@@ -33,6 +33,7 @@ class ForegroundAppDetectorTest {
     private fun detector(
         isScreenOn: () -> Boolean = { true },
         hasUsageAccess: () -> Boolean = { true },
+        isKeyguardLocked: () -> Boolean = { false },
     ): ForegroundAppDetector =
         ForegroundAppDetector(
             provider = provider,
@@ -49,6 +50,7 @@ class ForegroundAppDetectorTest {
             scope = CoroutineScope(Dispatchers.Unconfined),
             isScreenOn = isScreenOn,
             hasUsageAccess = hasUsageAccess,
+            isKeyguardLocked = isKeyguardLocked,
         )
 
     @Before
@@ -106,6 +108,52 @@ class ForegroundAppDetectorTest {
 
         assertFalse(exclusionPrefs.isExcludedAppActive())
         assertTrue(grayscale.isGrayscaleEnabled())
+    }
+
+    @Test
+    fun `quick wake on keyguard cannot replay the excluded app still in the recent window`() {
+        exclusionPrefs.addExcludedPackage("com.excluded")
+        grayscale.grayscaleEnabled = true
+        var locked = false
+        val detector = detector(isKeyguardLocked = { locked })
+        provider.foregroundPackage = "com.excluded"
+        detector.tickOnce()
+        assertTrue(preGrayOnScreenOff(exclusionPrefs, grayscale))
+        detector.stop(screenOff = true)
+        locked = true
+
+        // SCREEN_ON within ten seconds. No unlock and no newer foreground event.
+        detector.tickOnce()
+        assertTrue(grayscale.grayscaleEnabled)
+        assertFalse(exclusionPrefs.isExcludedAppActive())
+
+        locked = false
+        provider.foregroundPackage = null
+        detector.tickOnce()
+        assertTrue(exclusionPrefs.isExcludedAppActive())
+        assertFalse(grayscale.grayscaleEnabled)
+    }
+
+    @Test
+    fun `wake without a lock resumes the previous app unless a newer one takes precedence`() {
+        exclusionPrefs.addExcludedPackage("com.excluded")
+        grayscale.grayscaleEnabled = true
+        val detector = detector()
+        provider.foregroundPackage = "com.excluded"
+        detector.tickOnce()
+
+        assertTrue(preGrayOnScreenOff(exclusionPrefs, grayscale))
+        detector.stop(screenOff = true)
+        provider.foregroundPackage = null
+        detector.tickOnce()
+        assertFalse(grayscale.grayscaleEnabled)
+
+        assertTrue(preGrayOnScreenOff(exclusionPrefs, grayscale))
+        detector.stop(screenOff = true)
+        provider.foregroundPackage = "com.other"
+        detector.tickOnce()
+        assertTrue(grayscale.grayscaleEnabled)
+        assertFalse(exclusionPrefs.isExcludedAppActive())
     }
 
     @Test

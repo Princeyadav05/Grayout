@@ -130,12 +130,8 @@ fun shouldServiceRun(interval: Int, excludedCount: Int): Boolean =
  * grayscale/enforcement contracts ([shouldReEnableOnExclusionEnd],
  * [applyEnforcementTick], the countdown/alarm machinery) are untouched.
  *
- * [tickOnce] is the single non-pure glue point: it holds (a) [lastKnownPkg]
- * carry-forward across empty reads and (b) sampling grayscale only on entry,
- * and is therefore directly unit-tested. The lock-screen-after-
- * SCREEN_ON caveat (see [ForegroundAppProvider]) is neutralized here by the
- * [lastKnownPkg] + own/None handling, so a poll that lands on the keyguard does
- * not produce a spurious `Exit`.
+ * Check the keyguard on start and wake before reading usage history. A recent
+ * resume can predate screen-off, and the lock screen need not emit a resume.
  */
 class ForegroundAppDetector(
     private val provider: ForegroundAppProvider,
@@ -147,17 +143,16 @@ class ForegroundAppDetector(
     private val scope: CoroutineScope,
     private val isScreenOn: () -> Boolean = { true },
     private val hasUsageAccess: () -> Boolean = { true },
+    private val isKeyguardLocked: () -> Boolean = { false },
     private val pollIntervalMs: Long = POLL_INTERVAL_MS,
 ) {
     private var loopJob: Job? = null
 
-    /**
-     * Last successfully-read package; carried forward only across empty reads.
-     * `@Volatile` because stop()/start() (main thread) can relaunch the loop on a
-     * different `Dispatchers.Default` worker than the one that last wrote it.
-     */
-    @Volatile
-    internal var lastKnownPkg: String? = null
+    // Guarded by GrayscaleStateLock. A screen-off candidate is only usable
+    // after the keyguard has gone away, and a newer foreground always wins.
+    private var lastKnownPkg: String? = null
+    private var beforeSleep: String? = null
+    private var waitingForUnlock = true
 
     /** Bumped by [stop] under [GrayscaleStateLock]; a read from an older generation is discarded. */
     private var generation = 0
@@ -173,18 +168,14 @@ class ForegroundAppDetector(
         }
     }
 
-    /**
-     * Stops the poll loop. Idempotent. Forgets [lastKnownPkg]: after a screen-off the
-     * keyguard emits no foreground event, so a carried-forward excluded package would
-     * re-enter it and turn the lock screen to colour. A really-foreground app is read
-     * fresh from the lookback window.
-     */
-    fun stop() {
+    fun stop(screenOff: Boolean = false) {
         loopJob?.cancel()
         loopJob = null
         // A read still in flight can't publish after this, even if the screen is on again.
         synchronized(GrayscaleStateLock) {
             generation++
+            waitingForUnlock = true
+            beforeSleep = if (screenOff) lastKnownPkg ?: beforeSleep else null
             lastKnownPkg = null
         }
     }
@@ -196,7 +187,22 @@ class ForegroundAppDetector(
     internal fun tickOnce() {
         if (exclusionPrefs.getExcludedCount() == 0) return
 
-        val readGeneration = synchronized(GrayscaleStateLock) { generation }
+        val readGeneration: Int
+        val checkKeyguard: Boolean
+        synchronized(GrayscaleStateLock) {
+            readGeneration = generation
+            checkKeyguard = waitingForUnlock
+        }
+        // isKeyguardLocked includes swipe locks. A phone with no lock can
+        // resume immediately, even without USER_PRESENT or a new app event.
+        if (checkKeyguard && isKeyguardLocked()) {
+            synchronized(GrayscaleStateLock) {
+                if (readGeneration == generation && isScreenOn()) {
+                    preGrayOnScreenOff(exclusionPrefs, grayscale)
+                }
+            }
+            return
+        }
         val read = provider.currentForegroundPackage()
         if (read == null && !hasUsageAccess()) {
             // Revoked Usage Access reads empty forever. Carrying the last package
@@ -204,6 +210,7 @@ class ForegroundAppDetector(
             // indefinitely, so end it as if the user had left the app.
             synchronized(GrayscaleStateLock) {
                 if (readGeneration != generation) return
+                beforeSleep = null
                 lastKnownPkg = null
                 if (!isScreenOn() || !exclusionPrefs.isExcludedAppActive()) return
                 applyExclusionTransition(
@@ -225,8 +232,10 @@ class ForegroundAppDetector(
             // reflects screen state at apply time; isScreenInteractive is @Volatile. It also
             // keeps that late read out of the cache stop() just cleared.
             if (!isScreenOn() || readGeneration != generation) return
-            if (read != null) lastKnownPkg = read
-            val pkg = read ?: lastKnownPkg ?: return
+            waitingForUnlock = false
+            lastKnownPkg = read ?: lastKnownPkg ?: beforeSleep
+            beforeSleep = null
+            val pkg = lastKnownPkg ?: return
             if (pkg == ownPackage) return
             val isExcluded = exclusionPrefs.isExcluded(pkg)
             val excludedAppActive = exclusionPrefs.isExcludedAppActive()
