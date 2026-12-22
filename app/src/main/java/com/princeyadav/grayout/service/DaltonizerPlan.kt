@@ -61,9 +61,9 @@ fun isGrayscaleOn(state: DaltonizerState): Boolean =
  *   Check the mode rather than [isGrayscaleOn]: a partially completed disable
  *   can already have enabled == 0 while its mode still needs restoring.
  * - [activationPending] records an unfinished enable. Mode is written before enabled,
- *   so its partial state is the baseline with mode 0. Versions up to 1.5.0 wrote enabled
- *   first and could leave enabled == 1 with the baseline mode. Those exact states are
- *   ours to restore; a different external mode is preserved.
+ *   so its only partial state is the baseline with mode 0. That exact state is ours to
+ *   restore. Enabled == 1 with the baseline mode is the user's own correction, turned on
+ *   after a failed enable, and is preserved.
  */
 fun daltonizerPlan(
     enable: Boolean,
@@ -72,8 +72,7 @@ fun daltonizerPlan(
     activationPending: Boolean = false,
 ): DaltonizerPlan {
     val incompleteActivation = activationPending && baseline != null &&
-        (current == baseline.copy(mode = GRAYSCALE_ON_STATE.mode) ||
-            current == baseline.copy(enabled = GRAYSCALE_ON_STATE.enabled))
+        current == baseline.copy(mode = GRAYSCALE_ON_STATE.mode)
     return if (enable) {
         val capture = if (isGrayscaleOn(current) || incompleteActivation) null else current
         DaltonizerPlan(write = GRAYSCALE_ON_STATE, captureBaseline = capture)

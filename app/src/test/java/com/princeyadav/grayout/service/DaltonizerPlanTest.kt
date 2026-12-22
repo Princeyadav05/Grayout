@@ -192,7 +192,7 @@ class DaltonizerPlanTest {
             val baseline = DaltonizerState(0, mode)
             assertEquals(
                 DaltonizerPlan(write = baseline, captureBaseline = null),
-                daltonizerPlan(false, DaltonizerState(1, mode), baseline, activationPending = true),
+                daltonizerPlan(false, DaltonizerState(0, 0), baseline, activationPending = true),
             )
         }
     }
@@ -201,7 +201,16 @@ class DaltonizerPlanTest {
     fun `enable retry keeps original baseline instead of capturing its own partial state`() {
         assertEquals(
             DaltonizerPlan(write = GRAYSCALE_ON_STATE, captureBaseline = null),
-            daltonizerPlan(true, DaltonizerState(1, 12), DaltonizerState(0, 12), activationPending = true),
+            daltonizerPlan(true, DaltonizerState(0, 0), DaltonizerState(0, 12), activationPending = true),
+        )
+    }
+
+    @Test
+    fun `a correction the user turns on after a failed enable is theirs`() {
+        val correction = DaltonizerState(1, 12)
+        assertEquals(
+            DaltonizerPlan(write = correction, captureBaseline = null),
+            daltonizerPlan(false, correction, DaltonizerState(0, 12), activationPending = true),
         )
     }
 
@@ -229,14 +238,6 @@ class DaltonizerPlanTest {
         assertEquals(
             DaltonizerPlan(write = external, captureBaseline = null),
             daltonizerPlan(false, external, null, activationPending = true),
-        )
-    }
-
-    @Test
-    fun `enable retry keeps the baseline after its flag write was lost`() {
-        assertEquals(
-            DaltonizerPlan(write = GRAYSCALE_ON_STATE, captureBaseline = null),
-            daltonizerPlan(true, DaltonizerState(0, 0), DaltonizerState(0, 12), activationPending = true),
         )
     }
 
