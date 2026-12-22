@@ -107,7 +107,7 @@ private fun NavTabItem(
     val pillColor by animateColorAsState(
         targetValue = if (isActive) colors.accent.copy(alpha = 0.2f) else Color.Transparent,
         animationSpec = tween(
-            durationMillis = GrayoutMotion.Fast,
+            durationMillis = GrayoutMotion.Screen,
             easing = GrayoutMotion.Easing,
         ),
         label = "pillColor",
@@ -115,7 +115,7 @@ private fun NavTabItem(
     val iconTint by animateColorAsState(
         targetValue = if (isActive) colors.accent else colors.textMuted,
         animationSpec = tween(
-            durationMillis = GrayoutMotion.Fast,
+            durationMillis = GrayoutMotion.Screen,
             easing = GrayoutMotion.Easing,
         ),
         label = "iconTint",
@@ -123,7 +123,7 @@ private fun NavTabItem(
     val labelColor by animateColorAsState(
         targetValue = if (isActive) colors.text else colors.textMuted,
         animationSpec = tween(
-            durationMillis = GrayoutMotion.Fast,
+            durationMillis = GrayoutMotion.Screen,
             easing = GrayoutMotion.Easing,
         ),
         label = "labelColor",
