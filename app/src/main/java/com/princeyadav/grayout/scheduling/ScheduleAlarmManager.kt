@@ -162,11 +162,20 @@ class ScheduleAlarmManager(
         }
     }
 
-    private fun replaceNextAlarm(schedules: List<Schedule>, now: Instant, zone: ZoneId) {
+    private fun replaceNextAlarm(
+        schedules: List<Schedule>,
+        now: Instant,
+        zone: ZoneId,
+        previous: ArmedScheduleAlarm? = null,
+    ): ArmedScheduleAlarm? {
         val next = nextScheduleEvent(schedules, now, zone)?.let { ArmedScheduleAlarm.create(it, zone) }
         state.save(next)
-        cancelAll()
+        // For the same occurrence, UPDATE_CURRENT can refresh the token in place.
+        // Always set it again: persisted provenance cannot prove Android registered it.
+        // A different occurrence needs a fresh token so an old alarm cannot inherit its extras.
+        if (next == null || !next.sameOccurrence(previous)) cancelAll()
         if (next != null) setExactAlarm(next)
+        return next
     }
 
     /** Only boot and coverage-changing schedule edits synchronize an already active window. */
@@ -188,22 +197,24 @@ class ScheduleAlarmManager(
                 editSynchronizesActiveWindow(priorAlarm, enabledSchedules, at, atZone, owesRetry)
             // A record staged for an activation that then never happens must not be
             // read as an unfinished write: it would close unowned manual gray.
-            var staged = false
+            var staged: PendingScheduleReconciliation? = null
+            var registered = priorAlarm
             do {
                 val active = enabledSchedules.any { isCurrentlyFiring(it, applyTime, zone) }
                 if (active) {
                     // Save the retry record, then persist the closing boundary, before
                     // turning gray (see applyActivation).
-                    if (!staged && reconciliationState.read() == null && synchronizes(applyTime, zone)) {
-                        saveReconciliation(enabledSchedules)
-                        staged = true
+                    if (staged == null && reconciliationState.read() == null && synchronizes(applyTime, zone)) {
+                        staged = saveReconciliation(enabledSchedules)
                     }
-                    replaceNextAlarm(enabledSchedules, applyTime, zone)
                 } else {
-                    if (staged) reconciliationState.save(null)
-                    staged = false
+                    if (staged != null) reconciliationState.save(null)
+                    staged = null
+                    // Consume old closing evidence (or retain a failed close for retry)
+                    // before replacing it. A skipped activation cannot claim manual gray.
                     rescheduleInactiveWindow(enabledSchedules, priorAlarm, applyTime, zone)
                 }
+                registered = replaceNextAlarm(enabledSchedules, applyTime, zone, registered)
 
                 // Registration can cross either boundary. Refresh coverage and
                 // rearm its current boundary before applying an active target;
@@ -212,12 +223,11 @@ class ScheduleAlarmManager(
                 applyTime = writeClock.instant()
                 zone = writeClock.zone
                 activeAtWrite = enabledSchedules.any { isCurrentlyFiring(it, applyTime, zone) }
-                val registered = state.read()
                 needsRearm = active != activeAtWrite ||
                     registered?.event() != nextScheduleEvent(enabledSchedules, applyTime, zone) ||
                     (registered != null && registered.zoneId != zone.id)
             } while (needsRearm)
-            if (activeAtWrite && synchronizes(applyTime, zone)) applyWithRecovery(true, enabledSchedules)
+            if (activeAtWrite && synchronizes(applyTime, zone)) applyWithRecovery(true, enabledSchedules, staged)
             activeAtWrite
         }
 
@@ -250,32 +260,30 @@ class ScheduleAlarmManager(
                 } else clearReconciliation()
             }
         }
-        // Consume old closing evidence (or retain a failed close for retry)
-        // before a future registration replaces it. An activation skipped after
-        // registration must not claim manual gray through its unused end alarm.
-        replaceNextAlarm(enabledSchedules, now, zone)
     }
 
     private fun applyWithRecovery(
         target: Boolean,
         schedules: List<Schedule>,
+        staged: PendingScheduleReconciliation? = null,
         armClosingBoundary: () -> Unit = {},
     ) {
-        saveReconciliation(schedules)
+        val beforeWrite = saveReconciliation(schedules, staged)
         val success = applyActivation(target, armClosingBoundary) {
             applyScheduleGrayscale(target, ExclusionPrefs(prefs), grayscale) {
                 context.getSystemService(PowerManager::class.java).isInteractive
             }
         }
         if (success) clearReconciliation()
-        else saveReconciliation(schedules)
+        else saveReconciliation(schedules, beforeWrite)
     }
 
-    private fun saveReconciliation(schedules: List<Schedule>) {
-        reconciliationState.save(PendingScheduleReconciliation(
-            scheduleConfiguration(schedules), grayscale.isGrayscaleEnabled(),
-        ))
-    }
+    private fun saveReconciliation(
+        schedules: List<Schedule>,
+        staged: PendingScheduleReconciliation? = null,
+    ): PendingScheduleReconciliation = stageReconciliation(
+        schedules, grayscale.isGrayscaleEnabled(), staged, reconciliationState::save,
+    )
 
     private fun clearReconciliation() {
         if (reconciliationState.read() != null) reconciliationState.save(null)
@@ -362,6 +370,23 @@ class ScheduleAlarmManager(
         internal const val RETRY_REQUEST_CODE = 1002
     }
 }
+
+// Reuse only a successful commit for these schedules in this locked operation.
+// A system setting can change during registration or a partially failed write.
+internal fun stageReconciliation(
+    schedules: List<Schedule>,
+    observedGray: Boolean,
+    staged: PendingScheduleReconciliation?,
+    save: (PendingScheduleReconciliation) -> Unit,
+): PendingScheduleReconciliation {
+    if (staged != null && staged.observedGray == observedGray) return staged
+    return PendingScheduleReconciliation(
+        staged?.configuration ?: scheduleConfiguration(schedules), observedGray,
+    ).also(save)
+}
+
+internal fun ArmedScheduleAlarm.sameOccurrence(other: ArmedScheduleAlarm?): Boolean =
+    other != null && copy(generation = other.generation) == other
 
 /**
  * Arms an activation's closing boundary before its display write. A process death
