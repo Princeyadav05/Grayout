@@ -56,8 +56,8 @@ The `MaterialTheme` color scheme in `Theme.kt` is wired from these same tokens s
 ## Typography
 
 Two font families, bundled as TTFs in `res/font` (SIL Open Font License, see `licenses/Geist-OFL.txt`):
-- **Geist** — weights 400 / 500 / 600 / 700 / 800
-- **Geist Mono** — weights 500 / 700
+- **Geist** — weights 400 / 600 / 700 / 800, without hinting
+- **Geist Mono** — weights 500 / 700, Latin letters, digits and basic punctuation only (times, intervals, the ADB command)
 
 Styles are defined on `GrayoutTheme.typography`.
 
