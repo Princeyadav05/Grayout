@@ -184,6 +184,8 @@ class ForegroundAppDetector(
      * One poll: resolve the foreground package, evaluate the pure FSM, apply.
      * No-op when no apps are excluded. `internal` for direct unit testing.
      */
+    // Serialize worker reads across a rapid stop/start. stop() never waits for Binder.
+    @Synchronized
     internal fun tickOnce() {
         if (exclusionPrefs.getExcludedCount() == 0) return
 
@@ -203,6 +205,7 @@ class ForegroundAppDetector(
             }
             return
         }
+        if (checkKeyguard) provider.resetWindow()
         val read = provider.currentForegroundPackage()
         if (read == null && !hasUsageAccess()) {
             // Revoked Usage Access reads empty forever. Carrying the last package

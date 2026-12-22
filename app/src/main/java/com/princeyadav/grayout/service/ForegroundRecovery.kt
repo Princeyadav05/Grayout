@@ -2,22 +2,40 @@ package com.princeyadav.grayout.service
 
 internal const val RECOVERY_LOOKBACK_MS = 24 * 60 * 60 * 1_000L
 
-/** One bounded history fallback on the first poll; steady polling stays cheap. */
+internal data class ForegroundSample(val packageName: String, val timeMs: Long)
+
+/** One bounded history fallback on cold start. Reset the recent window on wake. */
 internal class ForegroundRecoveryLookup(
-    private val query: (begin: Long, end: Long, validateHistory: Boolean) -> String?,
+    private val query: (begin: Long, end: Long, validateHistory: Boolean) -> ForegroundSample?,
     private val nowMs: () -> Long,
+    private val elapsedMs: () -> Long,
 ) : ForegroundAppProvider {
     private var firstPoll = true
+    private var cursor = 0L
+    private var previousEnd = 0L
+    private var clockOffset = 0L
 
-    @Synchronized
+    override fun resetWindow() {
+        cursor = 0L
+    }
+
     override fun currentForegroundPackage(): String? {
         val end = nowMs()
-        val recent = query((end - LOOKBACK_MS).coerceAtLeast(0), end, false)
+        val offset = end - elapsedMs()
+        if (end < previousEnd || kotlin.math.abs(offset - clockOffset) > 100) resetWindow()
+        previousEnd = end
+        clockOffset = offset
+
+        // queryEvents includes begin. Retain the last resume's millisecond for
+        // ties. Advancing to the poll time (even with a fixed overlap) could
+        // skip a delayed resume still inside the original ten-second window.
+        val recent = query(maxOf(end - LOOKBACK_MS, cursor), end, false)
         val recover = firstPoll && recent == null
         firstPoll = false
+        if (recent != null) cursor = recent.timeMs
         return if (recover) {
-            query((end - RECOVERY_LOOKBACK_MS).coerceAtLeast(0), end, true)
-        } else recent
+            query((end - RECOVERY_LOOKBACK_MS).coerceAtLeast(0), end, true)?.packageName
+        } else recent?.packageName
     }
 }
 

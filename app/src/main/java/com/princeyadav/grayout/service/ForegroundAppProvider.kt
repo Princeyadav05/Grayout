@@ -1,8 +1,11 @@
 package com.princeyadav.grayout.service
 
 import android.app.usage.UsageEvents
+import android.app.usage.UsageEventsQuery
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.os.Build
+import android.os.SystemClock
 
 /**
  * Reads the package of the current foreground app. This is the seam that lets
@@ -18,6 +21,9 @@ interface ForegroundAppProvider {
      * the last known package and decides when to end an exclusion.
      */
     fun currentForegroundPackage(): String?
+
+    /** Discard any incremental query position before the first read after wake. */
+    fun resetWindow() {}
 }
 
 /**
@@ -39,7 +45,9 @@ class UsageStatsForegroundProvider(
     private val usageStatsManager: UsageStatsManager? =
         context.getSystemService(UsageStatsManager::class.java)
 
-    private val lookup = ForegroundRecoveryLookup(::queryForegroundPackage, nowMs)
+    private val lookup = ForegroundRecoveryLookup(::queryForegroundPackage, nowMs, SystemClock::elapsedRealtime)
+
+    override fun resetWindow() = lookup.resetWindow()
 
     override fun currentForegroundPackage(): String? = lookup.currentForegroundPackage()
 
@@ -47,12 +55,21 @@ class UsageStatsForegroundProvider(
     // but ACTIVITY_RESUMED is API 29+ and this app's minSdk is 26. MOVE_TO_FOREGROUND
     // is still delivered on every supported release, so it is the correct choice.
     @Suppress("DEPRECATION")
-    private fun queryForegroundPackage(begin: Long, end: Long, validateHistory: Boolean): String? {
+    private fun queryForegroundPackage(begin: Long, end: Long, validateHistory: Boolean): ForegroundSample? {
         val events = try {
-            usageStatsManager?.queryEvents(begin, end)
+            // Filter before crossing Binder where supported. Startup history
+            // also needs pauses, screen-off, keyguard and reboot events.
+            if (!validateHistory && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                usageStatsManager?.queryEvents(
+                    UsageEventsQuery.Builder(begin, end)
+                        .setEventTypes(UsageEvents.Event.ACTIVITY_RESUMED)
+                        .build(),
+                )
+            } else usageStatsManager?.queryEvents(begin, end)
         } catch (_: SecurityException) {
             null
         } ?: return null
+        if (!events.hasNextEvent()) return null
         val event = UsageEvents.Event()
         val history = if (validateHistory) ForegroundHistory() else null
         var latestPackage: String? = null
@@ -79,6 +96,7 @@ class UsageStatsForegroundProvider(
                 latestPackage = event.packageName
             }
         }
-        return if (validateHistory) history?.packageName else latestPackage
+        val pkg = if (validateHistory) history?.packageName else latestPackage
+        return pkg?.let { ForegroundSample(it, latestTime) }
     }
 }
