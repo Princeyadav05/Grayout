@@ -114,6 +114,7 @@ All in `Dimens.kt` on `GrayoutTheme.dimens`.
 | `borderThick`  | 2dp    | Active card border, focused input border             |
 | `radiusXs`     | 4dp    | App icon corners on Home's Kept in color card        |
 | `appIcon`      | 40dp   | App icon in Kept in color app rows                   |
+| `loadingLabel` | 120dp  | App name block in a loading app row                  |
 | `iconButton`   | 40dp   | The search field's Clear target                      |
 | `dayCircle`    | 40dp   | Largest painted day circle in the editor             |
 | `presetPadH` / `presetPadV` | 14dp / 6dp | Padding inside the editor's repeat preset pills |
@@ -211,6 +212,11 @@ Three cards, each fact shown once:
 - Each app row is one switch: `toggleable` with `Role.Switch` on the whole row (at least `minTouch` tall), announced "Keep Camera in color", with a drawing-only `GrayoutToggle(onCheckedChange = null)`. A tap anywhere on the row toggles the app.
 - While it shows, app toggles look normal and stay tappable, so users can pick apps ahead of time. The banner alone explains the pause; TalkBack hears "On, paused" / "Off, paused" on each row.
 - Vertical rhythm: `tightGap` from banner to search, `microGap` from search to the chip row (the chips sit inside a 48dp target, so the visible gap is larger), `tightGap` above and below each list header.
+
+### Loading app rows (exclusions)
+- Until the first list arrives: section label `LOADING APPS`, then rows with the same height and columns as real ones, drawn as plain `surface` blocks (icon, name, toggle). No shimmer and no spinner. The space of the chip row stays reserved, so nothing moves when the list arrives.
+- Names and toggles show first. Each icon loads when its row appears; until then an `appIcon` block in `surface` with `radiusSm` corners holds its place. No fade.
+- "No apps match" shows only when a search finds nothing in a loaded list.
 
 ### Kept in color wording
 - The screen says "Kept in color" / "keep in color" everywhere a user can see or hear it: list header `KEPT IN COLOR · 3`, "Keep all in color" / "All kept in color", the snackbar "3 apps kept in color", and toggles announced as "Keep Camera in color". Never "Exclude", "Excluded" or "Exclusions" in copy. Code identifiers and prefs keys keep their `exclusion` names.

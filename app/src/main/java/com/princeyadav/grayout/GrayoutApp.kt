@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.PowerManager
 import android.util.Log
+import com.princeyadav.grayout.data.AppIconCache
 import com.princeyadav.grayout.data.GrayoutDatabase
 import com.princeyadav.grayout.data.ScheduleRepository
 import com.princeyadav.grayout.model.AppInfo
@@ -20,11 +21,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class GrayoutApp : Application() {
-    // Last launchable-app list (exclusion flags unset), so the exclusion screen reopens
-    // instantly while it refreshes. The foreground service keeps this process alive for
-    // hours, long enough for PackageManager's own label and icon caches to be collected.
+    // Last launchable-app list (names only, exclusion flags unset), so the exclusion screen
+    // reopens instantly while it refreshes. The foreground service keeps this process alive
+    // for hours, long enough for PackageManager's own label cache to be collected.
     @Volatile
     internal var installedApps: List<AppInfo>? = null
+
+    internal val appIcons by lazy { AppIconCache(this) }
 
     // A launcher activity may finish while recovery waits for Room or the shared
     // schedule mutex. Keep that work alive for the lifetime of the process.

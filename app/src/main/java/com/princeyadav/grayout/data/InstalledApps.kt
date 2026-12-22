@@ -7,17 +7,23 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.os.Build
 import android.provider.MediaStore
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.graphics.drawable.toBitmap
 import com.princeyadav.grayout.model.AppCategory
 import com.princeyadav.grayout.model.AppInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+
+// Each label opens its app's resources, so reading them one by one is the slow part of the list.
+private val labelDispatcher = Dispatchers.IO.limitedParallelism(4)
 
 /**
  * Launchable apps other than Grayout, sorted by name and tagged with [AppCategory].
+ * Icons are not part of it: rows load them through [AppIconCache] as they appear.
  * [AppInfo.isExcluded] is left false: the exclusion screen applies the current
  * preferences when it publishes the list.
  */
-fun loadInstalledApps(context: Context): List<AppInfo> {
+suspend fun loadInstalledApps(context: Context): List<AppInfo> = coroutineScope {
     val pm = context.packageManager
     // Not ACTION_IMAGE_CAPTURE or ACTION_VIEW image/* / video/*: those also match
     // capture helpers, browsers, file managers and messengers. Maps uses only the
@@ -38,24 +44,25 @@ fun loadInstalledApps(context: Context): List<AppInfo> {
         .distinctBy { it.packageName }
         .filter { it.packageName != context.packageName }
 
-    return launchable
+    launchable
         .map { info ->
-            AppInfo(
-                packageName = info.packageName,
-                appName = info.loadLabel(pm).toString(),
-                icon = info.loadIcon(pm)
-                    .toBitmap(width = 80, height = 80)
-                    .asImageBitmap(),
-                isExcluded = false,
-                categories = buildSet {
-                    if (info.packageName in camera) add(AppCategory.CAMERA)
-                    if (info.packageName in gallery || info.category == ApplicationInfo.CATEGORY_IMAGE) {
-                        add(AppCategory.PHOTOS)
-                    }
-                    if (info.packageName in maps) add(AppCategory.MAPS)
-                },
-            )
+            async(labelDispatcher) {
+                AppInfo(
+                    packageName = info.packageName,
+                    appName = info.loadLabel(pm).toString(),
+                    apkPath = info.sourceDir.orEmpty(),
+                    isExcluded = false,
+                    categories = buildSet {
+                        if (info.packageName in camera) add(AppCategory.CAMERA)
+                        if (info.packageName in gallery || info.category == ApplicationInfo.CATEGORY_IMAGE) {
+                            add(AppCategory.PHOTOS)
+                        }
+                        if (info.packageName in maps) add(AppCategory.MAPS)
+                    },
+                )
+            }
         }
+        .awaitAll()
         .sortedBy { it.appName.lowercase() }
 }
 

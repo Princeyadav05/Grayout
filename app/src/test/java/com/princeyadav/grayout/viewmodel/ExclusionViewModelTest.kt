@@ -1,10 +1,5 @@
 package com.princeyadav.grayout.viewmodel
 
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ImageBitmapConfig
-import androidx.compose.ui.graphics.colorspace.ColorSpace
-import androidx.compose.ui.graphics.colorspace.ColorSpaces
-import app.cash.turbine.test
 import com.princeyadav.grayout.fakes.FakeSharedPreferences
 import com.princeyadav.grayout.model.AppCategory
 import com.princeyadav.grayout.model.AppInfo
@@ -12,9 +7,6 @@ import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.testutil.MainDispatcherRule
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -42,37 +34,6 @@ private class QueuedAppLoaderDispatcher : CoroutineDispatcher() {
     }
 }
 
-/**
- * JVM-safe stub of [ImageBitmap]. Compose's real `ImageBitmap(w, h)` factory
- * calls Android's native Bitmap pipeline which explodes in unit tests. Since
- * [AppInfo.icon] is a non-null [ImageBitmap] and the VM never reads it, this
- * stub lets tests construct AppInfo objects without the framework.
- */
-private class StubImageBitmap(
-    override val width: Int = 1,
-    override val height: Int = 1,
-) : ImageBitmap {
-    override val colorSpace: ColorSpace = ColorSpaces.Srgb
-    override val config: ImageBitmapConfig = ImageBitmapConfig.Argb8888
-    override val hasAlpha: Boolean = true
-
-    override fun prepareToDraw() {
-        // no-op
-    }
-
-    override fun readPixels(
-        buffer: IntArray,
-        startX: Int,
-        startY: Int,
-        width: Int,
-        height: Int,
-        bufferOffset: Int,
-        stride: Int,
-    ) {
-        // no-op
-    }
-}
-
 private fun fakeAppInfo(
     packageName: String,
     appName: String,
@@ -81,15 +42,10 @@ private fun fakeAppInfo(
 ): AppInfo = AppInfo(
     packageName = packageName,
     appName = appName,
-    icon = StubImageBitmap(),
+    apkPath = "/data/app/$packageName/base.apk",
     isExcluded = isExcluded,
     categories = categories,
 )
-
-/** Keeps WhileSubscribed flows collected so their `.value` stays current. */
-private fun TestScope.keepCollecting(vararg flows: Flow<*>) {
-    flows.forEach { flow -> backgroundScope.launch { flow.collect {} } }
-}
 
 private val camera = fakeAppInfo("cam.pkg", "Camera", categories = setOf(AppCategory.CAMERA))
 private val gallery = fakeAppInfo("gal.pkg", "Gallery", categories = setOf(AppCategory.PHOTOS))
@@ -227,18 +183,17 @@ class ExclusionViewModelTest {
             ioDispatcher = loaderDispatcher,
             initialApps = listOf(camera, gallery),
         )
-        keepCollecting(viewModel.filteredApps)
         runCurrent()
 
         // The cache never stores exclusion flags; they come from the preferences.
         assertEquals(
             listOf("cam.pkg" to false, "gal.pkg" to true),
-            viewModel.filteredApps.value.map { it.packageName to it.isExcluded },
+            viewModel.state.value.visibleApps.map { it.packageName to it.isExcluded },
         )
 
         loaderDispatcher.completeLoad()
         runCurrent()
-        assertEquals(listOf("cam.pkg"), viewModel.filteredApps.value.map { it.packageName })
+        assertEquals(listOf("cam.pkg"), viewModel.state.value.visibleApps.map { it.packageName })
     }
 
     @Test
@@ -253,20 +208,16 @@ class ExclusionViewModelTest {
             ioDispatcher = loaderDispatcher,
         )
 
-        viewModel.filteredApps.test {
-            assertTrue(awaitItem().isEmpty())
-            runCurrent()
-            loaderDispatcher.completeLoad()
+        runCurrent()
+        loaderDispatcher.completeLoad()
 
-            // IO has captured isExcluded=false, but its result is still queued
-            // for Main. The user changes the preference before it is published.
-            viewModel.toggleExclusion(app.packageName)
-            runCurrent()
+        // IO has captured isExcluded=false, but its result is still queued
+        // for Main. The user changes the preference before it is published.
+        viewModel.toggleExclusion(app.packageName)
+        runCurrent()
 
-            assertTrue(awaitItem().single().isExcluded)
-            assertTrue(exclusionPrefs.isExcluded(app.packageName))
-            cancelAndIgnoreRemainingEvents()
-        }
+        assertTrue(viewModel.state.value.excludedApps.single().isExcluded)
+        assertTrue(exclusionPrefs.isExcluded(app.packageName))
     }
 
     @Test
@@ -275,21 +226,17 @@ class ExclusionViewModelTest {
         val installed = fakeAppInfo("new.pkg", "New")
         val viewModel = vm(apps = listOf(first))
 
-        viewModel.filteredApps.test {
-            assertTrue(awaitItem().isEmpty())
-            advanceUntilIdle()
-            assertEquals(listOf(first.packageName), awaitItem().map { it.packageName })
+        advanceUntilIdle()
+        assertEquals(listOf(first.packageName), viewModel.state.value.visibleApps.map { it.packageName })
 
-            fakeApps = listOf(installed)
-            exclusionPrefs.addExcludedPackage(installed.packageName)
-            viewModel.refreshApps()
-            advanceUntilIdle()
+        fakeApps = listOf(installed)
+        exclusionPrefs.addExcludedPackage(installed.packageName)
+        viewModel.refreshApps()
+        advanceUntilIdle()
 
-            val refreshed = awaitItem().single()
-            assertEquals(installed.packageName, refreshed.packageName)
-            assertTrue(refreshed.isExcluded)
-            cancelAndIgnoreRemainingEvents()
-        }
+        val refreshed = viewModel.state.value.visibleApps.single()
+        assertEquals(installed.packageName, refreshed.packageName)
+        assertTrue(refreshed.isExcluded)
     }
 
     @Test
@@ -303,68 +250,49 @@ class ExclusionViewModelTest {
         )
         advanceUntilIdle()
 
-        viewModel.filteredApps.test {
-            // WhileSubscribed stateIn replays initial empty value, then emits
-            // the actual apps list once the upstream combine evaluates.
-            skipItems(1)
-            // Drain any pending emissions (initial full list) before applying filter.
-            advanceUntilIdle()
-            viewModel.setSearchQuery("APPLE")
-            advanceUntilIdle()
+        viewModel.setSearchQuery("APPLE")
 
-            // The most recent item is the filtered result.
-            var latest = expectMostRecentItem()
-            // In case no new emission occurred yet, wait for one.
-            if (latest.size != 1 || latest.first().appName != "Apple") {
-                latest = awaitItem()
-            }
-            assertEquals(1, latest.size)
-            assertEquals("Apple", latest.first().appName)
-            cancelAndIgnoreRemainingEvents()
-        }
+        assertEquals(listOf("Apple"), viewModel.state.value.visibleApps.map { it.appName })
     }
 
     @Test
     fun `categoryCounts lists only categories with apps, in chip order, ignoring search`() = runTest {
         val viewModel = vm(apps = listOf(chrome, photos, camera, gallery))
-        keepCollecting(viewModel.categoryCounts)
         viewModel.setSearchQuery("chrome")
         advanceUntilIdle()
 
-        val counts = viewModel.categoryCounts.value
+        val counts = viewModel.state.value.categoryCounts
         assertEquals(listOf(AppCategory.CAMERA, AppCategory.PHOTOS), counts.keys.toList())
         assertEquals(1, counts[AppCategory.CAMERA])
         assertEquals(2, counts[AppCategory.PHOTOS])
     }
 
     @Test
-    fun `selecting a category narrows filteredApps and selecting null shows all again`() = runTest {
+    fun `selecting a category narrows visibleApps and selecting null shows all again`() = runTest {
         val viewModel = vm(apps = listOf(camera, chrome, gallery, photos))
-        keepCollecting(viewModel.filteredApps)
 
         viewModel.selectCategory(AppCategory.PHOTOS)
         advanceUntilIdle()
-        assertEquals(setOf("gal.pkg", "pho.pkg"), viewModel.filteredApps.value.map { it.packageName }.toSet())
+        assertEquals(setOf("gal.pkg", "pho.pkg"), viewModel.state.value.visibleApps.map { it.packageName }.toSet())
 
         viewModel.selectCategory(null)
         advanceUntilIdle()
-        assertEquals(4, viewModel.filteredApps.value.size)
+        assertEquals(4, viewModel.state.value.visibleApps.size)
     }
 
     @Test
     fun `selectedCategory falls back to All when a refresh leaves it empty`() = runTest {
         val viewModel = vm(apps = listOf(camera, chrome))
-        keepCollecting(viewModel.selectedCategory, viewModel.filteredApps)
         viewModel.selectCategory(AppCategory.CAMERA)
         advanceUntilIdle()
-        assertEquals(AppCategory.CAMERA, viewModel.selectedCategory.value)
+        assertEquals(AppCategory.CAMERA, viewModel.state.value.selectedCategory)
 
         fakeApps = listOf(chrome)
         viewModel.refreshApps()
         advanceUntilIdle()
 
-        assertNull(viewModel.selectedCategory.value)
-        assertEquals(listOf("web.pkg"), viewModel.filteredApps.value.map { it.packageName })
+        assertNull(viewModel.state.value.selectedCategory)
+        assertEquals(listOf("web.pkg"), viewModel.state.value.visibleApps.map { it.packageName })
     }
 
     @Test
@@ -443,6 +371,51 @@ class ExclusionViewModelTest {
         assertEquals(setOf("gal.pkg"), exclusionPrefs.getExcludedPackages())
         assertEquals(2, changedCount)
         assertNull(viewModel.pendingUndo.value)
+    }
+
+    @Test
+    fun `apps stay null until the first load lands, also while searching`() = runTest {
+        val loaderDispatcher = QueuedAppLoaderDispatcher()
+        val viewModel = ExclusionViewModel(
+            exclusionPrefs = exclusionPrefs,
+            usageAccessProbe = { true },
+            onExclusionListChanged = {},
+            loadApps = { listOf(camera, chrome) },
+            ioDispatcher = loaderDispatcher,
+        )
+        viewModel.setSearchQuery("chr")
+        runCurrent()
+        assertNull(viewModel.state.value.apps)
+
+        loaderDispatcher.completeLoad()
+        runCurrent()
+        assertEquals(listOf(chrome), viewModel.state.value.visibleApps)
+    }
+
+    @Test
+    fun `a refresh that finds no change keeps the same state`() = runTest {
+        val viewModel = vm(apps = listOf(camera, chrome))
+        advanceUntilIdle()
+        val before = viewModel.state.value
+
+        fakeApps = listOf(camera.copy(), chrome.copy())
+        viewModel.refreshApps()
+        advanceUntilIdle()
+
+        assertSame(before, viewModel.state.value)
+    }
+
+    @Test
+    fun `the sections always split exactly what the search and category show`() = runTest {
+        exclusionPrefs.addExcludedPackage(gallery.packageName)
+        val viewModel = vm(apps = listOf(camera, chrome, gallery, photos))
+        advanceUntilIdle()
+        viewModel.selectCategory(AppCategory.PHOTOS)
+
+        val state = viewModel.state.value
+        assertEquals(listOf("gal.pkg"), state.excludedApps.map { it.packageName })
+        assertEquals(listOf("pho.pkg"), state.otherApps.map { it.packageName })
+        assertEquals(2, state.visibleApps.size)
     }
 
     @Test

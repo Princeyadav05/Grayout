@@ -436,17 +436,12 @@ fun GrayoutNavGraph(
                     },
                     loadApps = { loadInstalledApps(app).also { app.installedApps = it } },
                     ioDispatcher = kotlinx.coroutines.Dispatchers.IO,
-                    initialApps = app.installedApps.orEmpty(),
+                    initialApps = app.installedApps,
                 )
             )
 
-            val excludedApps by viewModel.excludedApps.collectAsStateWithLifecycle(emptyList())
-            val allOtherApps by viewModel.allOtherApps.collectAsStateWithLifecycle(emptyList())
-            val categoryApps by viewModel.filteredApps.collectAsStateWithLifecycle()
-            val categoryCounts by viewModel.categoryCounts.collectAsStateWithLifecycle()
-            val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
+            val state by viewModel.state.collectAsStateWithLifecycle()
             val pendingUndo by viewModel.pendingUndo.collectAsStateWithLifecycle()
-            val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
             val isUsageAccessGranted by viewModel.isUsageAccessGranted.collectAsStateWithLifecycle()
 
             LaunchedEffect(lifecycleOwner) {
@@ -456,13 +451,9 @@ fun GrayoutNavGraph(
             }
 
             ExclusionListScreen(
-                excludedApps = excludedApps,
-                allOtherApps = allOtherApps,
-                categoryApps = categoryApps,
-                categoryCounts = categoryCounts,
-                selectedCategory = selectedCategory,
+                state = state,
+                icons = app.appIcons,
                 pendingUndo = pendingUndo,
-                searchQuery = searchQuery,
                 isUsageAccessGranted = isUsageAccessGranted,
                 onToggle = viewModel::toggleExclusion,
                 onSelectCategory = viewModel::selectCategory,

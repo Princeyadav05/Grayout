@@ -1,5 +1,6 @@
 package com.princeyadav.grayout.viewmodel
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -13,60 +14,27 @@ import com.princeyadav.grayout.service.ExclusionPrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 
 class ExclusionViewModel(
     private val exclusionPrefs: ExclusionPrefs,
     private val usageAccessProbe: () -> Boolean,
     private val onExclusionListChanged: () -> Unit,
-    private val loadApps: () -> List<AppInfo>,
+    private val loadApps: suspend () -> List<AppInfo>,
     private val ioDispatcher: CoroutineDispatcher,
     /** The last list [loadApps] returned in this process, shown until the refresh lands. */
-    initialApps: List<AppInfo> = emptyList(),
+    initialApps: List<AppInfo>? = null,
 ) : ViewModel() {
 
-    private val _apps = MutableStateFlow<List<AppInfo>>(emptyList())
-
-    private val _searchQuery = MutableStateFlow("")
-    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+    private val _state = MutableStateFlow(ExclusionListState())
+    val state: StateFlow<ExclusionListState> = _state.asStateFlow()
 
     private val _isUsageAccessGranted = MutableStateFlow(true)
     val isUsageAccessGranted: StateFlow<Boolean> = _isUsageAccessGranted.asStateFlow()
-
-    private val _selectedCategory = MutableStateFlow<AppCategory?>(null)
-
-    /** The selected chip, or null for All (also when the category no longer has any app). */
-    val selectedCategory: StateFlow<AppCategory?> = combine(_apps, _selectedCategory, ::effectiveCategory)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-
-    /** Categories with at least one installed app, in chip order, with their app count. */
-    val categoryCounts: StateFlow<Map<AppCategory, Int>> = _apps
-        .map { apps ->
-            AppCategory.entries
-                .associateWith { category -> apps.count { category in it.categories } }
-                .filterValues { it > 0 }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
-
-    val filteredApps: StateFlow<List<AppInfo>> = combine(_apps, _searchQuery, _selectedCategory) { apps, query, selected ->
-        visibleApps(apps, query, effectiveCategory(apps, selected))
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _pendingUndo = MutableStateFlow<BulkExclusion?>(null)
 
     /** Apps added by the last Exclude all, while its Undo is still offered. */
     val pendingUndo: StateFlow<BulkExclusion?> = _pendingUndo.asStateFlow()
-
-    val excludedApps: StateFlow<List<AppInfo>> = filteredApps
-        .map { apps -> apps.filter { it.isExcluded } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val allOtherApps: StateFlow<List<AppInfo>> = filteredApps
-        .map { apps -> apps.filterNot { it.isExcluded } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var refreshJob: Job? = null
 
@@ -76,7 +44,7 @@ class ExclusionViewModel(
     init {
         // Start loading during the enter transition rather than after it, and show
         // the last known list meanwhile.
-        if (initialApps.isNotEmpty()) publish(initialApps)
+        if (initialApps != null) publish(initialApps)
         refreshApps()
     }
 
@@ -90,47 +58,37 @@ class ExclusionViewModel(
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
             val apps = withContext(ioDispatcher) { loadApps() }
-            // Loading icons can outlive a toggle. Publish on Main using the
+            // Loading can outlive a toggle. Publish on Main using the
             // current preferences so an old snapshot cannot undo the UI change.
             publish(apps)
         }
     }
 
-    private fun publish(apps: List<AppInfo>) {
-        val excludedPackages = exclusionPrefs.getExcludedPackages()
-        _apps.value = apps.map { app ->
-            app.copy(isExcluded = app.packageName in excludedPackages)
-        }
+    private fun publish(apps: List<AppInfo>, excluded: Set<String> = exclusionPrefs.getExcludedPackages()) {
+        _state.value = _state.value.copy(
+            apps = apps.map { it.copy(isExcluded = it.packageName in excluded) },
+        )
     }
 
     fun toggleExclusion(packageName: String) {
-        val isExcluded = !exclusionPrefs.isExcluded(packageName)
-        if (isExcluded) {
-            exclusionPrefs.addExcludedPackage(packageName)
-        } else {
+        if (exclusionPrefs.isExcluded(packageName)) {
             exclusionPrefs.removeExcludedPackage(packageName)
+        } else {
+            exclusionPrefs.addExcludedPackage(packageName)
         }
-        _apps.value = _apps.value.map { app ->
-            if (app.packageName == packageName) app.copy(isExcluded = isExcluded)
-            else app
-        }
+        _state.value.apps?.let(::publish)
         onExclusionListChanged()
     }
 
     fun selectCategory(category: AppCategory?) {
-        _selectedCategory.value = category
+        _state.value = _state.value.copy(requestedCategory = category)
     }
 
-    /**
-     * Excludes every app the selected chip and search currently show, in one write.
-     * Reads the source state rather than [filteredApps], which is stale without a collector.
-     */
+    /** Excludes every app the selected chip and search currently show, in one write. */
     fun excludeAllVisible() {
-        val apps = _apps.value
-        val category = effectiveCategory(apps, _selectedCategory.value) ?: return
-        val toAdd = visibleApps(apps, _searchQuery.value, category)
-            .filterNot { it.isExcluded }
-            .mapTo(HashSet()) { it.packageName }
+        val state = _state.value
+        if (state.selectedCategory == null) return
+        val toAdd = state.otherApps.mapTo(HashSet()) { it.packageName }
         if (toAdd.isEmpty()) return
         writeExcluded(exclusionPrefs.getExcludedPackages() + toAdd)
         _pendingUndo.value = BulkExclusion(toAdd)
@@ -149,17 +107,42 @@ class ExclusionViewModel(
 
     private fun writeExcluded(packages: Set<String>) {
         exclusionPrefs.setExcludedPackages(packages)
-        _apps.value = _apps.value.map { it.copy(isExcluded = it.packageName in packages) }
+        _state.value.apps?.let { publish(it, packages) }
         onExclusionListChanged()
     }
 
     fun setSearchQuery(query: String) {
-        _searchQuery.value = query
+        _state.value = _state.value.copy(searchQuery = query)
     }
 
     fun checkUsageAccess() {
         _isUsageAccessGranted.value = usageAccessProbe()
     }
+}
+
+/**
+ * Everything the app list shows, derived together from one set of inputs, so the sections,
+ * the counts and the search can never disagree. Equal inputs make equal states, so a
+ * refresh that finds no change redraws nothing.
+ */
+@Immutable
+data class ExclusionListState(
+    /** Every launchable app, or null until the first load lands. */
+    val apps: List<AppInfo>? = null,
+    val searchQuery: String = "",
+    val requestedCategory: AppCategory? = null,
+) {
+    /** The selected chip, or null for All (also when the category no longer has any app). */
+    val selectedCategory: AppCategory? = effectiveCategory(apps.orEmpty(), requestedCategory)
+
+    /** Categories with at least one installed app, in chip order, with their app count. */
+    val categoryCounts: Map<AppCategory, Int> = AppCategory.entries
+        .associateWith { category -> apps.orEmpty().count { category in it.categories } }
+        .filterValues { it > 0 }
+
+    val visibleApps: List<AppInfo> = visibleApps(apps.orEmpty(), searchQuery, selectedCategory)
+    val excludedApps: List<AppInfo> = visibleApps.filter { it.isExcluded }
+    val otherApps: List<AppInfo> = visibleApps.filterNot { it.isExcluded }
 }
 
 /**
@@ -183,9 +166,9 @@ class ExclusionViewModelFactory(
     private val exclusionPrefs: ExclusionPrefs,
     private val usageAccessProbe: () -> Boolean,
     private val onExclusionListChanged: () -> Unit,
-    private val loadApps: () -> List<AppInfo>,
+    private val loadApps: suspend () -> List<AppInfo>,
     private val ioDispatcher: CoroutineDispatcher,
-    private val initialApps: List<AppInfo>,
+    private val initialApps: List<AppInfo>?,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
