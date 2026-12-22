@@ -150,6 +150,7 @@ class ForegroundAppDetector(
     private val isKeyguardLocked: () -> Boolean = { false },
     private val resolveLauncher: () -> String? = { null },
     private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val wallMs: () -> Long = System::currentTimeMillis,
 ) {
     private var loopJob: Job? = null
 
@@ -163,6 +164,9 @@ class ForegroundAppDetector(
     // after the keyguard has gone away, and a newer foreground always wins.
     private var lastKnownPkg: String? = null
     private var waitingForUnlock = true
+
+    /** Last screen-off, guarded by [GrayscaleStateLock]. Only a later resume can cover the lock screen. */
+    private var screenOffAt = wallMs()
 
     /** Bumped by [stop] under [GrayscaleStateLock]; a read from an older generation is discarded. */
     private var generation = 0
@@ -192,6 +196,7 @@ class ForegroundAppDetector(
         synchronized(GrayscaleStateLock) {
             generation++
             waitingForUnlock = true
+            if (!isScreenOn()) screenOffAt = wallMs()
             if (!rememberPackage) lastKnownPkg = null
         }
     }
@@ -204,11 +209,13 @@ class ForegroundAppDetector(
     internal fun tickOnce(expectedGeneration: Int? = null): Long {
         val readGeneration: Int
         val checkKeyguard: Boolean
+        val lockedSince: Long
         synchronized(GrayscaleStateLock) {
             if (expectedGeneration != null && expectedGeneration != generation) return POLL_INTERVAL_MS
             if (!isScreenOn() || exclusionPrefs.getExcludedCount() == 0) return POLL_INTERVAL_MS
             readGeneration = generation
             checkKeyguard = waitingForUnlock
+            lockedSince = screenOffAt
         }
 
         val now = elapsedMs()
@@ -219,6 +226,7 @@ class ForegroundAppDetector(
                 provider.resetWindow(recoverHistory = true)
                 return endDeniedSession(readGeneration)
             }
+            if (accessGeneration != readGeneration) changedAt = now
             accessGeneration = readGeneration
             checkAccessAt = now + ACCESS_CHECK_MS
         }
@@ -226,21 +234,18 @@ class ForegroundAppDetector(
         // isKeyguardLocked includes swipe locks. A phone with no lock can
         // resume immediately, even without USER_PRESENT or a new app event.
         if (checkKeyguard) {
-            if (isKeyguardLocked()) {
-                synchronized(GrayscaleStateLock) {
-                    if (readGeneration == generation && isScreenOn()) {
-                        preGrayOnScreenOff(exclusionPrefs, grayscale)
-                    }
-                }
-                return POLL_INTERVAL_MS
-            }
+            if (isKeyguardLocked()) return sampleOverLockScreen(readGeneration, lockedSince, now)
             provider.resetWindow()
             launcher = resolveLauncher()
         }
         val read = provider.currentForegroundPackage()
         synchronized(GrayscaleStateLock) {
             // A Binder read can outlive cancellation and even a full lock/wake.
-            if (!isScreenOn() || readGeneration != generation) return POLL_INTERVAL_MS
+            if (!isScreenOn() || readGeneration != generation) {
+                // The dropped read may have used up the one history lookup.
+                provider.resetWindow(recoverHistory = true)
+                return POLL_INTERVAL_MS
+            }
             if (checkKeyguard || (read != null && read != lastKnownPkg)) changedAt = now
             waitingForUnlock = false
             if (read != null) lastKnownPkg = read
@@ -252,6 +257,22 @@ class ForegroundAppDetector(
                 onLauncher = pkg != null && (pkg == launcher || pkg == "com.android.systemui"),
                 inColor = isExcluded,
             )
+        }
+    }
+
+    /** A camera or call can open over the lock screen. Without one, the lock screen itself stays gray. */
+    private fun sampleOverLockScreen(readGeneration: Int, lockedSince: Long, now: Long): Long {
+        val covering = provider.foregroundPackageSince(lockedSince)
+        synchronized(GrayscaleStateLock) {
+            if (!isScreenOn() || readGeneration != generation) return POLL_INTERVAL_MS
+            val isExcluded = covering != null && covering != ownPackage && exclusionPrefs.isExcluded(covering)
+            if (covering == null) {
+                preGrayOnScreenOff(exclusionPrefs, grayscale)
+            } else if (covering != ownPackage) {
+                lastKnownPkg = covering
+                applySample(covering, isExcluded)
+            }
+            return foregroundPollDelayMs(now - changedAt, onLauncher = false, inColor = isExcluded)
         }
     }
 

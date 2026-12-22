@@ -223,6 +223,65 @@ class ForegroundAppDetectorTest {
     }
 
     @Test
+    fun `an excluded app opened over the lock screen gets color and closing it brings gray back`() {
+        exclusionPrefs.addExcludedPackage("com.camera")
+        grayscale.grayscaleEnabled = true
+        val detector = detector(isKeyguardLocked = { true })
+        provider.foregroundPackage = "com.camera" // from before the lock, must be ignored
+        detector.tickOnce()
+        assertTrue(grayscale.grayscaleEnabled)
+
+        provider.overLockScreen = "com.camera"
+        detector.tickOnce()
+        assertFalse(grayscale.grayscaleEnabled)
+        assertTrue(exclusionPrefs.isExcludedAppActive())
+
+        provider.overLockScreen = null
+        detector.tickOnce()
+        assertTrue(grayscale.grayscaleEnabled)
+        assertFalse(exclusionPrefs.isExcludedAppActive())
+    }
+
+    @Test
+    fun `a read dropped by a refresh keeps the history lookup for the next one`() {
+        exclusionPrefs.addExcludedPackage("com.excluded")
+        grayscale.grayscaleEnabled = true
+        lateinit var detector: ForegroundAppDetector
+        var refreshDuringRead = true
+        // Only a history lookup finds this app: it was opened long before the detector started.
+        var mayRecover = true
+        val history = object : ForegroundAppProvider {
+            override fun currentForegroundPackage(): String? {
+                val found = "com.excluded".takeIf { mayRecover }
+                mayRecover = false
+                if (refreshDuringRead) {
+                    refreshDuringRead = false
+                    detector.stop(rememberPackage = true)
+                }
+                return found
+            }
+            override fun resetWindow(recoverHistory: Boolean) {
+                if (recoverHistory) mayRecover = true
+            }
+        }
+        detector = ForegroundAppDetector(
+            provider = history,
+            exclusionPrefs = exclusionPrefs,
+            enforcementPrefs = enforcementPrefs,
+            grayscale = grayscale,
+            ownPackage = own,
+            onExclusionEnded = { endedCount++ },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+
+        detector.tickOnce()
+        detector.tickOnce()
+
+        assertTrue(exclusionPrefs.isExcludedAppActive())
+        assertFalse(grayscale.grayscaleEnabled)
+    }
+
+    @Test
     fun `wake without a lock resumes the previous app unless a newer one takes precedence`() {
         exclusionPrefs.addExcludedPackage("com.excluded")
         grayscale.grayscaleEnabled = true

@@ -22,6 +22,9 @@ interface ForegroundAppProvider {
      */
     fun currentForegroundPackage(): String?
 
+    /** The app resumed since [beginMs] and still in front, for one shown over the lock screen. Null when there is none. */
+    fun foregroundPackageSince(beginMs: Long): String? = null
+
     /** Reset on wake. A usage-access gap also permits one validated history lookup. */
     fun resetWindow(recoverHistory: Boolean = false) {}
 }
@@ -45,6 +48,10 @@ class UsageStatsForegroundProvider(
     override fun resetWindow(recoverHistory: Boolean) = lookup.resetWindow(recoverHistory)
 
     override fun currentForegroundPackage(): String? = lookup.currentForegroundPackage()
+
+    // Validated: closing the app or showing the lock screen again clears it.
+    override fun foregroundPackageSince(beginMs: Long): String? =
+        queryForegroundPackage(beginMs, System.currentTimeMillis(), validateHistory = true)?.packageName
 
     // MOVE_TO_FOREGROUND is @Deprecated since API 29 in favour of ACTIVITY_RESUMED,
     // but ACTIVITY_RESUMED is API 29+ and this app's minSdk is 26. MOVE_TO_FOREGROUND

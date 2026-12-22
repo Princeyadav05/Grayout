@@ -9,5 +9,8 @@ import com.princeyadav.grayout.service.ForegroundAppProvider
  */
 class FakeForegroundAppProvider : ForegroundAppProvider {
     var foregroundPackage: String? = null
+    /** What an app shown over the lock screen would report. */
+    var overLockScreen: String? = null
     override fun currentForegroundPackage(): String? = foregroundPackage
+    override fun foregroundPackageSince(beginMs: Long): String? = overLockScreen
 }
