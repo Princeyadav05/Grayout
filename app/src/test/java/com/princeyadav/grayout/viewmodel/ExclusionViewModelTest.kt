@@ -374,6 +374,36 @@ class ExclusionViewModelTest {
     }
 
     @Test
+    fun `undo leaves an app the user changed by hand after the bulk action alone`() = runTest {
+        val viewModel = vm(apps = listOf(gallery, photos))
+        advanceUntilIdle()
+        viewModel.selectCategory(AppCategory.PHOTOS)
+        viewModel.excludeAllVisible()
+        val op = viewModel.pendingUndo.value!!
+
+        // Off and on again: the user chose this app themselves.
+        viewModel.toggleExclusion(gallery.packageName)
+        viewModel.toggleExclusion(gallery.packageName)
+        assertSame("The snackbar must not restart", op, viewModel.pendingUndo.value)
+        viewModel.undoBulkExclusion(op)
+
+        assertEquals(setOf("gal.pkg"), exclusionPrefs.getExcludedPackages())
+        assertEquals(listOf("gal.pkg"), viewModel.state.value.excludedApps.map { it.packageName })
+    }
+
+    @Test
+    fun `undo is withdrawn once every app of the bulk action was changed by hand`() = runTest {
+        val viewModel = vm(apps = listOf(photos))
+        advanceUntilIdle()
+        viewModel.selectCategory(AppCategory.PHOTOS)
+        viewModel.excludeAllVisible()
+
+        viewModel.toggleExclusion(photos.packageName)
+
+        assertNull(viewModel.pendingUndo.value)
+    }
+
+    @Test
     fun `apps stay null until the first load lands, also while searching`() = runTest {
         val loaderDispatcher = QueuedAppLoaderDispatcher()
         val viewModel = ExclusionViewModel(

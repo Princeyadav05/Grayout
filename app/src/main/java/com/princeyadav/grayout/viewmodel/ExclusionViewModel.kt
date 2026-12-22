@@ -76,6 +76,7 @@ class ExclusionViewModel(
         } else {
             exclusionPrefs.addExcludedPackage(packageName)
         }
+        dropFromPendingUndo(packageName)
         _state.value.apps?.let(::publish)
         onExclusionListChanged()
     }
@@ -103,6 +104,13 @@ class ExclusionViewModel(
 
     fun clearPendingUndo(op: BulkExclusion) {
         if (_pendingUndo.value === op) _pendingUndo.value = null
+    }
+
+    /** An app the user changes one by one is their own choice, so a later Undo must leave it alone. */
+    private fun dropFromPendingUndo(packageName: String) {
+        val op = _pendingUndo.value ?: return
+        op.packages -= packageName
+        if (op.packages.isEmpty()) _pendingUndo.value = null
     }
 
     private fun writeExcluded(packages: Set<String>) {
@@ -146,10 +154,14 @@ data class ExclusionListState(
 }
 
 /**
- * Packages added by one Exclude all. Identity equality on purpose: each tap is a new
- * operation, so the screen's snackbar effect restarts even for an identical set.
+ * Packages added by one Exclude all that its Undo would remove. Identity equality on purpose:
+ * each tap is a new operation, so the screen's snackbar effect restarts even for an identical
+ * set, and does not restart when the user changes one of [packages] by hand.
  */
-class BulkExclusion(val packages: Set<String>)
+class BulkExclusion(packages: Set<String>) {
+    var packages: Set<String> = packages
+        internal set
+}
 
 /** [selected] when at least one app is in it, otherwise null (All). */
 internal fun effectiveCategory(apps: List<AppInfo>, selected: AppCategory?): AppCategory? =
