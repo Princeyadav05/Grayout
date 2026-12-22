@@ -1,5 +1,6 @@
 package com.princeyadav.grayout.service
 
+import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -124,10 +125,18 @@ fun applyExclusionTransition(
 /**
  * Whether [GrayoutService] should stay alive. Exclusion must work even when
  * enforcement is off (interval 0), so the service stays up while any app is
- * excluded.
+ * excluded. A color break keeps it up until gray is back.
  */
-fun shouldServiceRun(interval: Int, excludedCount: Int): Boolean =
-    interval > 0 || excludedCount > 0
+fun shouldServiceRun(interval: Int, excludedCount: Int, onBreak: Boolean = false): Boolean =
+    interval > 0 || excludedCount > 0 || onBreak
+
+/** [shouldServiceRun] from the saved state, for the places that start the service. */
+internal fun Context.shouldServiceRun(): Boolean {
+    val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
+    return shouldServiceRun(
+        EnforcementPrefs(prefs).getInterval(), ExclusionPrefs(prefs).getExcludedCount(), isOnColorBreak(),
+    )
+}
 
 /**
  * Polls the foreground app and drives the exclusion state machine. Hosted by

@@ -49,6 +49,8 @@ class HomeViewModel(
     private val is24HourFormat: () -> Boolean = { false },
     private val notificationsAllowed: () -> Boolean = { true },
     private val onRestoreSettingsChanged: () -> Unit = {},
+    /** Turns grayscale off for the given minutes. False when the write failed. */
+    private val startColorBreak: (Int) -> Boolean = { false },
     /** Elapsed-realtime moment automatic restore turns grayscale back on, or null with no countdown. */
     val restoreAtElapsed: StateFlow<Long?> = MutableStateFlow(null),
 ) : ViewModel() {
@@ -56,8 +58,11 @@ class HomeViewModel(
     private val _isGrayscaleOn = MutableStateFlow(false)
     val isGrayscaleOn: StateFlow<Boolean> = _isGrayscaleOn.asStateFlow()
 
-    /** The state of the last tap while a write is still running, else null. Main thread only. */
-    private var requestedGrayscale: Boolean? = null
+    /** The last tap while a write is still running, else null. Main thread only. */
+    private var requestedGrayscale: GrayscaleRequest? = null
+
+    /** What "Try again" repeats, so a failed break is retried as a break. */
+    private var failedRequest: GrayscaleRequest? = null
 
     private val _enforcementInterval = MutableStateFlow(0)
     val enforcementInterval: StateFlow<Int> = _enforcementInterval.asStateFlow()
@@ -90,7 +95,7 @@ class HomeViewModel(
     private val _onlyDuringSchedules = MutableStateFlow(false)
     val onlyDuringSchedules: StateFlow<Boolean> = _onlyDuringSchedules.asStateFlow()
 
-    /** In-app ask for notifications, raised the first time automatic restore is turned on. */
+    /** In-app ask for notifications, raised by the first automatic restore or color break. */
     private val _showNotificationPrompt = MutableStateFlow(false)
     val showNotificationPrompt: StateFlow<Boolean> = _showNotificationPrompt.asStateFlow()
 
@@ -116,32 +121,41 @@ class HomeViewModel(
 
     fun toggleGrayscale() = setGrayscaleTo(!_isGrayscaleOn.value)
 
+    /** Color for [minutes], then grayscale comes back by itself, whatever automatic restore says. */
+    fun takeColorBreak(minutes: Int) = request(GrayscaleRequest(on = false, breakMinutes = minutes))
+
     /** "Try again" aims at the state that failed, never the opposite of whatever is showing now. */
     fun retryFailedToggle() {
-        _toggleFailedTarget.value?.let(::setGrayscaleTo)
+        if (_toggleFailedTarget.value != null) failedRequest?.let(::request)
     }
 
     /** The setup guide's "Try grayscale": turn it on, even if a toggle already did. */
     fun turnGrayscaleOn() = setGrayscaleTo(true)
 
-    /** Shows [newValue] at once, then writes it. Taps during a write leave only the last one to do. */
-    private fun setGrayscaleTo(newValue: Boolean) {
-        _isGrayscaleOn.value = newValue
+    private fun setGrayscaleTo(newValue: Boolean) = request(GrayscaleRequest(newValue))
+
+    /** Shows the new state at once, then writes it. Taps during a write leave only the last one to do. */
+    private fun request(request: GrayscaleRequest) {
+        _isGrayscaleOn.value = request.on
         val isWriting = requestedGrayscale != null
-        requestedGrayscale = newValue
+        requestedGrayscale = request
         if (isWriting) return
         viewModelScope.launch {
             // The switch already shows the last tap, so leaving Home must not drop its write.
             withContext(NonCancellable) {
-                var target: Boolean
+                var target: GrayscaleRequest
                 var success: Boolean
                 do {
-                    target = requestedGrayscale == true
-                    success = withContext(ioDispatcher) { grayscaleManager.setGrayscale(target) }
+                    target = requestedGrayscale ?: request
+                    success = withContext(ioDispatcher) {
+                        target.breakMinutes?.let(startColorBreak) ?: grayscaleManager.setGrayscale(target.on)
+                    }
                 } while (requestedGrayscale != target)
                 requestedGrayscale = null
                 val needsSetup = !success && !grayscaleManager.canWriteSecureSettings()
-                _toggleFailedTarget.value = target.takeIf { !success && !needsSetup }
+                failedRequest = target.takeIf { !success && !needsSetup }
+                _toggleFailedTarget.value = failedRequest?.on
+                if (success && target.breakMinutes != null) askForNotificationsOnce()
                 if (needsSetup) _setupRequests.tryEmit(Unit)
                 refreshGrayscaleStateFromSystem()
             }
@@ -156,12 +170,17 @@ class HomeViewModel(
         val wasOff = _enforcementInterval.value == 0
         enforcementPrefs.setInterval(minutes)
         _enforcementInterval.value = minutes
-        if (wasOff && minutes > 0 && !notificationsAllowed() && !enforcementPrefs.isNotificationPromptDone()) {
-            _showNotificationPrompt.value = true
-        }
+        if (wasOff && minutes > 0) askForNotificationsOnce()
         // Only explicit user changes command the service. Replaying UI state on
         // resume must not overwrite a newer interval set by the Quick Settings tile.
         onEnforcementIntervalChanged(minutes)
+    }
+
+    /** Both a break and automatic restore count down in the notification. */
+    private fun askForNotificationsOnce() {
+        if (!notificationsAllowed() && !enforcementPrefs.isNotificationPromptDone()) {
+            _showNotificationPrompt.value = true
+        }
     }
 
     /** "Only during schedules". The service re-checks any pending countdown against it. */
@@ -232,6 +251,9 @@ class HomeViewModel(
 
 }
 
+/** One tap on Home. [breakMinutes] turns a switch to color into a break that ends by itself. */
+private data class GrayscaleRequest(val on: Boolean, val breakMinutes: Int? = null)
+
 /**
  * [time] is the end when [isActive], else the next start; [dayPrefix] ("Tue") when not today.
  * [active] is every running schedule; more than one when windows overlap.
@@ -259,6 +281,7 @@ class HomeViewModelFactory(
     private val is24HourFormat: () -> Boolean,
     private val notificationsAllowed: () -> Boolean,
     private val onRestoreSettingsChanged: () -> Unit,
+    private val startColorBreak: (Int) -> Boolean,
     private val restoreAtElapsed: StateFlow<Long?>,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
@@ -274,6 +297,7 @@ class HomeViewModelFactory(
             is24HourFormat = is24HourFormat,
             notificationsAllowed = notificationsAllowed,
             onRestoreSettingsChanged = onRestoreSettingsChanged,
+            startColorBreak = startColorBreak,
             restoreAtElapsed = restoreAtElapsed,
         ) as T
     }

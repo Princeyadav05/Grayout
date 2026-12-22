@@ -74,7 +74,14 @@ class GrayoutService : Service() {
                 // write-feedback loop. Consequence: the static "Watching excluded apps"
                 // notification is not refreshed on grayscale changes at interval 0,
                 // which is acceptable (the copy is static).
-                if (currentInterval <= 0) return
+                // A color break is the exception: gray came on, so re-run the start path. It
+                // cancels what is left of the break and stops the service when nothing needs it.
+                if (currentInterval <= 0) {
+                    if (countdownTargetElapsedMs > 0L && grayscaleManager.isGrayscaleEnabled()) {
+                        startService(Intent(this@GrayoutService, GrayoutService::class.java))
+                    }
+                    return
+                }
 
                 val pass = observerPass()
                 if (isRepeatObserverPass(lastObserverPass, pass)) return
@@ -100,10 +107,10 @@ class GrayoutService : Service() {
     )
 
     private fun handleGrayscaleChange(pass: ObserverPass) {
-        val wantsRestore = !pass.excludedAppActive && !pass.grayscaleOn
-        val saved = enforcementAlarmState().deadline(bootCount(), pass.interval)
-        val target = observerRestoreTarget(saved, pass.atElapsedMs, pass.interval)
-        if (wantsRestore && autoRestoreAllowedAt(restoreWallMillis(target))) {
+        val target = countdownAfterChange(pass, enforcementAlarmState(), bootCount()) {
+            autoRestoreAllowedAt(restoreWallMillis(it))
+        }
+        if (target != null) {
             // Replaces any earlier countdown in one durable step, so no cancel first.
             countdownTargetElapsedMs = target
             scheduleEnforcementAlarmAtElapsed(this, target, pass.interval)
@@ -112,7 +119,7 @@ class GrayoutService : Service() {
             cancelEnforcementAlarm()
             countdownTargetElapsedMs = 0L
             // Waiting: schedule-only restore and the window ends first, so off stays off.
-            updateNotification(countdownTarget = null, waiting = wantsRestore)
+            updateNotification(countdownTarget = null, waiting = !pass.excludedAppActive && !pass.grayscaleOn)
         }
     }
 
@@ -227,7 +234,7 @@ class GrayoutService : Service() {
                     ?: enforcementPrefs.getInterval()
             } else enforcementPrefs.getInterval()
 
-            val intervalChanged = enforcementIntervalChanged(
+            val newInterval = enforcementIntervalChanged(
                 previousInterval = currentInterval.takeIf { hasReceivedStartCommand },
                 interval = interval,
                 explicitlyRequested = explicitChange,
@@ -245,20 +252,27 @@ class GrayoutService : Service() {
             val excludedCount = exclusionPrefs.getExcludedCount()
             reconcileExclusionOnStart(exclusionPrefs, grayscaleManager, isScreenInteractive)
 
-            // (A) Nothing to do: enforcement off and no excluded apps -> stop fully.
-            if (!shouldServiceRun(interval, excludedCount)) {
+            // Gray came on while no service was watching, so the break is over.
+            if (isOnColorBreak() && grayscaleManager.isGrayscaleEnabled()) cancelEnforcementAlarm()
+            val onBreak = isOnColorBreak()
+            // A new interval applies after the break; the break keeps its own end.
+            val intervalChanged = newInterval && !onBreak
+
+            // (A) Nothing to do: enforcement off, no excluded apps, no break -> stop fully.
+            if (!shouldServiceRun(interval, excludedCount, onBreak)) {
                 cancelEnforcementAlarm()
                 countdownTargetElapsedMs = 0L
                 detector.stop()
                 startForeground(NOTIFICATION_ID, buildNotification(interval))
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                // Not a bare stopSelf(): that would also drop a start still on its way, like a new break.
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
 
             // (B) Alive only for exclusions (interval == 0, excludedCount > 0).
             // No enforcement alarm; neutral notification; detector gated on screen.
-            if (interval == 0) {
+            if (interval == 0 && !onBreak) {
                 cancelEnforcementAlarm()
                 countdownTargetElapsedMs = 0L
                 startForeground(NOTIFICATION_ID, buildNotification(0, exclusionOnly = true))
@@ -266,7 +280,7 @@ class GrayoutService : Service() {
                 return START_STICKY
             }
 
-            // (C) interval > 0.
+            // (C) interval > 0, or a color break at any interval.
             // Startup reconciliation above also handles removal of the last excluded
             // app before this block decides whether an enforcement alarm is needed.
 
@@ -567,6 +581,23 @@ internal fun observerRestoreTarget(savedDeadline: Long?, nowElapsedMs: Long, int
     savedDeadline?.takeIf { it <= nowElapsedMs } ?: (nowElapsedMs + intervalMinutes * 60_000L)
 
 /**
+ * Only gray ends a break here. Keep its deadline even in a kept-in-color app or after an
+ * interval change. Outside a break, an already due retry still takes priority over a new timer.
+ */
+internal fun countdownAfterChange(
+    pass: ObserverPass,
+    alarm: EnforcementAlarmState,
+    boot: Int,
+    restoreAllowed: (Long) -> Boolean,
+): Long? {
+    if (pass.grayscaleOn) return null
+    alarm.breakDeadline(boot)?.let { return it }
+    if (pass.excludedAppActive || pass.interval <= 0) return null
+    val saved = alarm.deadline(boot, pass.interval)
+    return observerRestoreTarget(saved, pass.atElapsedMs, pass.interval).takeIf(restoreAllowed)
+}
+
+/**
  * Whether a closing excluded app should re-apply grayscale immediately.
  *
  * If a re-enable is already pending we leave it to fire at its scheduled time
@@ -610,9 +641,15 @@ internal fun scheduleEnforcementAlarm(context: Context, triggerAtMillis: Long, i
         (triggerAtMillis - System.currentTimeMillis()), intervalMinutes)
 }
 
-internal fun scheduleEnforcementAlarmAtElapsed(context: Context, elapsedTarget: Long, intervalMinutes: Int) {
+internal fun scheduleEnforcementAlarmAtElapsed(
+    context: Context,
+    elapsedTarget: Long,
+    intervalMinutes: Int,
+    isBreak: Boolean = context.isOnColorBreak(),
+) {
     synchronized(GrayscaleStateLock) {
-        val generation = context.enforcementAlarmState().save(elapsedTarget, context.bootCount(), intervalMinutes)
+        val generation = context.enforcementAlarmState()
+            .save(elapsedTarget, context.bootCount(), intervalMinutes, isBreak)
         val intent = Intent(context, EnforcementAlarmReceiver::class.java)
             .setAction(GrayoutService.ACTION_ENFORCEMENT_TICK)
             .putExtra(EnforcementAlarmReceiver.EXTRA_GENERATION, generation)

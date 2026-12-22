@@ -12,6 +12,7 @@ import com.princeyadav.grayout.scheduling.ScheduleAlarmManager
 import com.princeyadav.grayout.service.EnforcementPrefs
 import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayscaleManager
+import com.princeyadav.grayout.service.endColorBreakFromEarlierBoot
 import com.princeyadav.grayout.service.reconcileExclusionOnStart
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -66,5 +67,6 @@ class GrayoutApp : Application() {
             GrayscaleManager(this),
             getSystemService(PowerManager::class.java).isInteractive,
         )
+        endColorBreakFromEarlierBoot(this)
     }
 }

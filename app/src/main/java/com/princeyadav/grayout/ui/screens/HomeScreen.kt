@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.princeyadav.grayout.R
@@ -86,6 +88,7 @@ internal fun HomeScreen(
     excludedAppCount: Int,
     isUsageAccessGranted: Boolean,
     onToggle: () -> Unit,
+    onTakeColorBreak: (Int) -> Unit,
     onEnforcementIntervalChange: (Int) -> Unit,
     onNavigateToExclusions: () -> Unit,
     onNavigateToSchedules: () -> Unit,
@@ -125,6 +128,7 @@ internal fun HomeScreen(
                 today = today,
                 toggleFailedTarget = toggleFailedTarget,
                 onToggle = onToggle,
+                onTakeColorBreak = onTakeColorBreak,
                 onRetryToggle = onRetryToggle,
                 onScheduleClick = onNavigateToSchedules,
             )
@@ -228,6 +232,7 @@ private fun StatusCard(
     today: TodayState?,
     toggleFailedTarget: Boolean?,
     onToggle: () -> Unit,
+    onTakeColorBreak: (Int) -> Unit,
     onRetryToggle: () -> Unit,
     onScheduleClick: () -> Unit,
 ) {
@@ -265,6 +270,8 @@ private fun StatusCard(
                 ToggleFailureRow(target = toggleFailedTarget, onRetry = onRetryToggle)
             }
 
+            if (isGrayscaleOn) ColorBreakRow(onTakeColorBreak)
+
             HorizontalDivider(
                 thickness = 1.dp,
                 color = colors.border,
@@ -272,6 +279,33 @@ private fun StatusCard(
             )
 
             ScheduleRow(line = scheduleLine, today = today, onClick = onScheduleClick)
+        }
+    }
+}
+
+/** Color for a few minutes; gray comes back by itself. The pills wrap when the font or display is large. */
+@Composable
+private fun ColorBreakRow(onTakeColorBreak: (Int) -> Unit) {
+    val dimens = GrayoutTheme.dimens
+    val view = LocalView.current
+    Spacer(modifier = Modifier.height(dimens.tightGap))
+    Text(
+        text = "Take a color break",
+        style = GrayoutTheme.typography.caption,
+        color = GrayoutTheme.colors.textMuted,
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(dimens.tightGap)) {
+        EnforcementPrefs.BREAK_OPTIONS.forEach { minutes ->
+            PillButton(
+                label = "$minutes min",
+                // Narrower than other pills, so three fit one row on a 320dp screen.
+                horizontalPadding = dimens.cardGap,
+                onClickLabel = "Take a color break",
+                onClick = {
+                    view.performHaptic(HapticAction.Toggle)
+                    onTakeColorBreak(minutes)
+                },
+            )
         }
     }
 }
@@ -460,8 +494,11 @@ private fun RestoreCard(
                         text = when {
                             // Before setup nothing can turn grayscale on yet, so no line may imply it already works.
                             !isPermissionGranted -> "Takes effect after setup."
-                            enforcementInterval <= 0 -> "Schedules still apply."
+                            // With restore off, only a color break counts down.
+                            restoreAtElapsed != null && enforcementInterval <= 0 ->
+                                "Color break until ${restoreTimeText(restoreAtElapsed)}."
                             restoreAtElapsed != null -> "Comes back at ${restoreTimeText(restoreAtElapsed)}."
+                            enforcementInterval <= 0 -> "Schedules still apply."
                             onlyDuringSchedules -> "Only during schedules."
                             else -> "Turns grayscale back on."
                         },
@@ -558,7 +595,7 @@ private fun RestoreCard(
     }
 }
 
-/** Asked once, right after automatic restore is first turned on, instead of at app launch. */
+/** Asked once, right after the first automatic restore or color break, instead of at app launch. */
 @Composable
 private fun NotificationPromptCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
     val colors = GrayoutTheme.colors
@@ -711,14 +748,20 @@ internal fun TextAction(label: String, onClick: () -> Unit) {
 
 /** Outlined (or filled when [primary]) pill action, like Home's "Change". Shared with the exclusions banner. */
 @Composable
-internal fun PillButton(label: String, primary: Boolean = false, onClick: () -> Unit) {
+internal fun PillButton(
+    label: String,
+    primary: Boolean = false,
+    horizontalPadding: Dp = GrayoutTheme.dimens.sectionGap,
+    onClickLabel: String? = null,
+    onClick: () -> Unit,
+) {
     val colors = GrayoutTheme.colors
     val dimens = GrayoutTheme.dimens
     val shape = RoundedCornerShape(dimens.radiusFull)
     Box(
         modifier = Modifier
             .heightIn(min = dimens.minTouch)
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -730,7 +773,7 @@ internal fun PillButton(label: String, primary: Boolean = false, onClick: () -> 
                     if (primary) Modifier.background(colors.text, shape)
                     else Modifier.border(1.dp, colors.controlOutline, shape),
                 )
-                .padding(horizontal = dimens.sectionGap, vertical = dimens.tightGap),
+                .padding(horizontal = horizontalPadding, vertical = dimens.tightGap),
         )
     }
 }

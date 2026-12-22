@@ -24,6 +24,7 @@ import com.princeyadav.grayout.service.GrayscaleManager
 import com.princeyadav.grayout.service.GrayscaleController
 import com.princeyadav.grayout.service.GrayscaleStateLock
 import com.princeyadav.grayout.service.applyScheduleGrayscale
+import com.princeyadav.grayout.service.endColorBreakForSchedule
 import com.princeyadav.grayout.service.writeRetryDelayMs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
@@ -270,9 +271,11 @@ class ScheduleAlarmManager(
     ) {
         val beforeWrite = saveReconciliation(schedules, staged)
         val success = applyActivation(target, armClosingBoundary) {
-            applyScheduleGrayscale(target, ExclusionPrefs(prefs), grayscale) {
-                context.getSystemService(PowerManager::class.java).isInteractive
-            }
+            applyScheduleGrayscale(
+                target, ExclusionPrefs(prefs), grayscale,
+                isScreenOn = { context.getSystemService(PowerManager::class.java).isInteractive },
+                endColorBreak = { endColorBreakForSchedule(context) },
+            )
         }
         if (success) clearReconciliation()
         else saveReconciliation(schedules, beforeWrite)

@@ -206,6 +206,7 @@ fun GrayoutNavGraph(
                 excludedAppCount = excludedAppCount,
                 isUsageAccessGranted = isUsageAccessGrantedHome,
                 onToggle = homeViewModel::toggleGrayscale,
+                onTakeColorBreak = homeViewModel::takeColorBreak,
                 onEnforcementIntervalChange = homeViewModel::setEnforcementInterval,
                 onNavigateToExclusions = { navController.navigate(Routes.EXCLUSION_LIST) },
                 onNavigateToSchedules = {

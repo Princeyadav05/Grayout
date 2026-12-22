@@ -14,6 +14,7 @@
 ## Scope
 - Grayscale toggle (on/off via Settings.Secure)
 - Interval enforcement via foreground service + AlarmManager (re-apply grayscale every N minutes)
+- Color break from Home (color for 5, 15 or 30 minutes, then grayscale comes back; the same countdown, run once)
 - Per-app exclusions (pause grayscale while an excluded app is in the foreground)
 - Day and time schedules (Room-backed)
 - Quick Settings tiles (grayscale toggle, enforcement cycle)

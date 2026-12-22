@@ -4,8 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import com.princeyadav.grayout.scheduling.startForegroundServiceSafely
-import com.princeyadav.grayout.service.EnforcementPrefs
-import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayoutService
 import com.princeyadav.grayout.service.GrayscaleManager
 import com.princeyadav.grayout.service.shouldServiceRun
@@ -28,11 +26,8 @@ class ToggleActivity : Activity() {
         finish()
     }
 
-    /** The service arms automatic restore after a switch to color. It may be dead, so start it like the app does. */
+    /** The service arms automatic restore after a switch to color, and ends a break after a switch to gray. It may be dead, so start it like the app does. */
     private fun startEnforcement() {
-        val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, MODE_PRIVATE)
-        if (shouldServiceRun(EnforcementPrefs(prefs).getInterval(), ExclusionPrefs(prefs).getExcludedCount())) {
-            startForegroundServiceSafely(Intent(this, GrayoutService::class.java))
-        }
+        if (shouldServiceRun()) startForegroundServiceSafely(Intent(this, GrayoutService::class.java))
     }
 }

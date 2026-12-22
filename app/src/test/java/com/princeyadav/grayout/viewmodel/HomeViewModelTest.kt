@@ -44,6 +44,7 @@ class HomeViewModelTest {
     private val intervalCommands = mutableListOf<Int>()
     private var restoreSettingChanges = 0
     private var iconLoads = 0
+    private val breaks = mutableListOf<Int>()
 
     private fun vm(
         canWrite: Boolean = true,
@@ -69,6 +70,7 @@ class HomeViewModelTest {
             is24HourFormat = is24HourFormat,
             notificationsAllowed = { notificationsAllowed },
             onRestoreSettingsChanged = { restoreSettingChanges++ },
+            startColorBreak = { breaks += it; grayscale.setGrayscale(false) },
         )
     }
 
@@ -262,6 +264,54 @@ class HomeViewModelTest {
         on.setEnforcementInterval(0)
         on.setEnforcementInterval(5)
         assertFalse(on.showNotificationPrompt.value)
+    }
+
+    @Test
+    fun `a color break shows color at once and asks for notifications`() = runTest {
+        grayscale.grayscaleEnabled = true
+        val home = vm(notificationsAllowed = false)
+
+        home.takeColorBreak(15)
+        assertFalse(home.isGrayscaleOn.value)
+        advanceUntilIdle()
+
+        assertEquals(listOf(15), breaks)
+        assertFalse(grayscale.grayscaleEnabled)
+        assertTrue(home.showNotificationPrompt.value)
+        assertTrue(intervalCommands.isEmpty())
+    }
+
+    @Test
+    fun `a failed color break is retried as a break, never as a plain switch off`() = runTest {
+        grayscale.grayscaleEnabled = true
+        val home = vm(notificationsAllowed = false)
+        grayscale.failWrites = true
+        home.takeColorBreak(5)
+        advanceUntilIdle()
+        assertEquals(false, home.toggleFailedTarget.value)
+        assertTrue(home.isGrayscaleOn.value)
+        assertFalse(home.showNotificationPrompt.value)
+
+        grayscale.failWrites = false
+        home.retryFailedToggle()
+        advanceUntilIdle()
+
+        assertEquals(listOf(5, 5), breaks)
+        assertEquals(null, home.toggleFailedTarget.value)
+    }
+
+    @Test
+    fun `a color break tapped while gray is still being written stays a break`() = runTest {
+        val home = vm()
+        grayscale.duringWrite = {
+            grayscale.duringWrite = {}
+            home.takeColorBreak(30)
+        }
+        home.toggleGrayscale()
+        advanceUntilIdle()
+
+        assertEquals(listOf(30), breaks)
+        assertFalse(grayscale.grayscaleEnabled)
     }
 
     @Test

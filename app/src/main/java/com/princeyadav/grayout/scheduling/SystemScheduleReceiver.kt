@@ -7,8 +7,6 @@ import android.content.Intent
 import android.os.Build
 import com.princeyadav.grayout.data.GrayoutDatabase
 import com.princeyadav.grayout.data.ScheduleRepository
-import com.princeyadav.grayout.service.EnforcementPrefs
-import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayoutService
 import com.princeyadav.grayout.service.restoreEnforcementAlarm
 import com.princeyadav.grayout.service.shouldServiceRun
@@ -32,9 +30,7 @@ class SystemScheduleReceiver : BroadcastReceiver() {
                 ScheduleAlarmManager(context).reconcileSystemChange(repository, action == ACTION_RETRY)
                 if (permissionChange) {
                     restoreEnforcementAlarm(context)
-                    val prefs = context.getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
-                    val interval = EnforcementPrefs(prefs).getInterval()
-                    if (shouldServiceRun(interval, ExclusionPrefs(prefs).getExcludedCount())) {
+                    if (context.shouldServiceRun()) {
                         context.startForegroundServiceSafely(Intent(context, GrayoutService::class.java))
                     }
                 }

@@ -1,0 +1,278 @@
+package com.princeyadav.grayout.service
+
+import com.princeyadav.grayout.fakes.FakeGrayscaleController
+import com.princeyadav.grayout.fakes.FakeSharedPreferences
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The break on the real countdown record, tick, observer and exclusion functions. */
+class ColorBreakTest {
+    private val prefs = FakeSharedPreferences()
+    private val restore = EnforcementPrefs(prefs)
+    private val exclusions = ExclusionPrefs(prefs)
+    private val grayscale = FakeGrayscaleController().apply { grayscaleEnabled = true }
+    private val alarm = EnforcementAlarmState(prefs)
+    private var now = 1_000_000L
+    private var screenOn = true
+
+    /** What the OS would deliver, or null once cancelled. */
+    private var generation: String? = null
+
+    private fun takeBreak(minutes: Int): Boolean = applyColorBreak(
+        exclusions, grayscale,
+        arm = { generation = alarm.save(now + minutes * MINUTE, BOOT, restore.getInterval(), isBreak = true) },
+        disarm = ::cancel,
+    )
+
+    private fun cancel() {
+        alarm.clear()
+        generation = null
+    }
+
+    /** EnforcementAlarmReceiver's path: accept the delivery, tick, and spend the alarm unless the write failed. */
+    private fun fireAlarm(inWindow: Boolean = false): EnforcementTickResult? {
+        if (!alarm.acceptsDelivery(generation, BOOT, restore.getInterval(), now)) return null
+        val result = applyEnforcementTick(
+            restore, exclusions, grayscale, inWindow, alarm.breakDeadline(BOOT) != null, { screenOn },
+        )
+        if (result != EnforcementTickResult.WriteFailed) cancel()
+        return result
+    }
+
+    private fun changeSeen(restoreAllowed: Boolean = true): Long? = countdownAfterChange(
+        ObserverPass(restore.getInterval(), exclusions.isExcludedAppActive(), grayscale.grayscaleEnabled, null, now),
+        alarm, BOOT,
+    ) { restoreAllowed }
+
+    private fun foreground(kept: Boolean) = applyExclusionTransition(
+        nextExclusionTransition(
+            "app", "own", kept, exclusions.isExcludedAppActive(), grayscale.grayscaleEnabled,
+            exclusions.wasGrayscaleOnBeforeExclusion(),
+        ),
+        exclusions, grayscale, restore.getInterval(),
+    ) {}
+
+    private fun serviceRuns(excludedCount: Int = 0) =
+        shouldServiceRun(restore.getInterval(), excludedCount, alarm.breakDeadline(BOOT) != null)
+
+    @Test
+    fun `restore off - one restore, the service lives until it is done, nothing recurs`() {
+        assertFalse(serviceRuns())
+        assertTrue(takeBreak(15))
+        assertFalse(grayscale.grayscaleEnabled)
+        assertTrue(serviceRuns())
+
+        now += 15 * MINUTE - 1
+        assertNull(fireAlarm())
+        now += 1
+        assertEquals(EnforcementTickResult.Applied, fireAlarm())
+        assertTrue(grayscale.grayscaleEnabled)
+        assertFalse(serviceRuns())
+        assertFalse(alarm.hasRecord())
+
+        // A later switch to color is not a break: with restore off it stays off.
+        grayscale.setGrayscale(false)
+        assertNull(alarm.breakDeadline(BOOT))
+        assertEquals(EnforcementTickResult.Skipped, applyEnforcementTick(restore, exclusions, grayscale))
+    }
+
+    @Test
+    fun `restore on - the break replaces the interval once`() {
+        restore.setInterval(5)
+        val end = now + 30 * MINUTE
+        takeBreak(30)
+        // The settings observer sees the switch to color, and later a repeat of it.
+        assertEquals(end, changeSeen())
+        now += 6 * MINUTE
+        assertEquals(end, changeSeen())
+        // A new interval, or turning restore off, applies after the break.
+        restore.setInterval(0)
+        assertEquals(end, alarm.deadline(BOOT, 0))
+        restore.setInterval(1)
+        assertEquals(end, alarm.deadline(BOOT, 1))
+
+        now = end
+        assertEquals(EnforcementTickResult.Applied, fireAlarm())
+        grayscale.setGrayscale(false)
+        assertEquals(now + MINUTE, changeSeen())
+        alarm.save(now + MINUTE, BOOT, 1)
+        assertNull(alarm.breakDeadline(BOOT))
+    }
+
+    @Test
+    fun `only during schedules - a break still ends outside a schedule`() {
+        restore.setInterval(5)
+        restore.setOnlyDuringSchedules(true)
+        takeBreak(5)
+        assertNotNull(changeSeen(restoreAllowed = false))
+        now += 5 * MINUTE
+        assertEquals(EnforcementTickResult.Applied, fireAlarm(inWindow = false))
+        assertTrue(grayscale.grayscaleEnabled)
+
+        // The next switch to color follows the setting again.
+        grayscale.setGrayscale(false)
+        assertNull(changeSeen(restoreAllowed = false))
+    }
+
+    @Test
+    fun `gray turned on early ends the break and its old alarm cannot act`() {
+        restore.setInterval(5)
+        takeBreak(15)
+        val old = generation
+        grayscale.setGrayscale(true)
+        assertNull(changeSeen())
+        cancel()
+        assertNull(alarm.breakDeadline(BOOT))
+
+        grayscale.setGrayscale(false)
+        now += 15 * MINUTE
+        assertFalse(alarm.acceptsDelivery(old, BOOT, 5, now))
+        restore.setInterval(0)
+        assertFalse(alarm.acceptsDelivery(old, BOOT, 0, now))
+    }
+
+    @Test
+    fun `an alarm that finds gray already on changes nothing`() {
+        takeBreak(5)
+        grayscale.grayscaleEnabled = true
+        now += 5 * MINUTE
+        assertEquals(EnforcementTickResult.Skipped, fireAlarm())
+        assertFalse(alarm.hasRecord())
+    }
+
+    @Test
+    fun `a schedule start or end replaces the break`() {
+        for (scheduleOn in listOf(true, false)) {
+            grayscale.grayscaleEnabled = true
+            takeBreak(30)
+            applyScheduleGrayscale(scheduleOn, exclusions, grayscale, endColorBreak = ::cancel)
+            assertEquals(scheduleOn, grayscale.grayscaleEnabled)
+            assertFalse(alarm.hasRecord())
+            assertFalse(serviceRuns())
+        }
+    }
+
+    @Test
+    fun `a schedule write that fails keeps the break's restore`() {
+        takeBreak(5)
+        grayscale.failWrites = true
+        assertFalse(applyScheduleGrayscale(true, exclusions, grayscale, endColorBreak = ::cancel))
+        assertNotNull(alarm.breakDeadline(BOOT))
+    }
+
+    @Test
+    fun `break ends in a kept-in-color app - gray comes back on leaving it, also with restore off`() {
+        takeBreak(5)
+        foreground(kept = true)
+        now += 5 * MINUTE
+        assertEquals(EnforcementTickResult.Skipped, fireAlarm())
+        assertFalse(grayscale.grayscaleEnabled)
+        assertFalse(alarm.hasRecord())
+
+        foreground(kept = false)
+        assertTrue(grayscale.grayscaleEnabled)
+    }
+
+    @Test
+    fun `leaving a kept-in-color app during the break keeps color`() {
+        takeBreak(15)
+        foreground(kept = true)
+        foreground(kept = false)
+        assertFalse(grayscale.grayscaleEnabled)
+        assertNotNull(alarm.breakDeadline(BOOT))
+    }
+
+    @Test
+    fun `a break taken straight after a kept-in-color app is not cut short by leaving that app`() {
+        foreground(kept = true)
+        assertTrue(exclusions.wasGrayscaleOnBeforeExclusion())
+        grayscale.grayscaleEnabled = true // Turned on from Home, which is not an exit.
+        takeBreak(15)
+        foreground(kept = false)
+        assertFalse(grayscale.grayscaleEnabled)
+    }
+
+    @Test
+    fun `break ends with the screen off in a kept-in-color app - the phone wakes gray`() {
+        takeBreak(5)
+        foreground(kept = true)
+        screenOn = false
+        now += 5 * MINUTE
+        assertEquals(EnforcementTickResult.Applied, fireAlarm())
+        assertTrue(grayscale.grayscaleEnabled)
+        assertFalse(exclusions.isExcludedAppActive())
+    }
+
+    @Test
+    fun `process death or a service restart keeps the same break`() {
+        takeBreak(15)
+        val restarted = EnforcementAlarmState(prefs)
+        assertEquals(now + 15 * MINUTE, restarted.breakDeadline(BOOT))
+        assertTrue(serviceRuns())
+        // The start path registers the saved deadline again: same alarm, still a break.
+        assertEquals(generation, restarted.save(now + 15 * MINUTE, BOOT, 0))
+        assertNotNull(restarted.breakDeadline(BOOT))
+        // "5 more min" moves the end and keeps it a break.
+        restarted.save(now + 20 * MINUTE, BOOT, 0)
+        assertEquals(now + 20 * MINUTE, restarted.breakDeadline(BOOT))
+    }
+
+    @Test
+    fun `a reboot ends the break at once`() {
+        takeBreak(15)
+        assertFalse(alarm.isBreakFromEarlierBoot { BOOT })
+        assertFalse(alarm.isBreakFromEarlierBoot { -1 })
+        assertTrue(alarm.isBreakFromEarlierBoot { BOOT + 1 })
+        assertNull(alarm.breakDeadline(BOOT + 1))
+
+        val due = alarm.save(500L, BOOT + 1, 0, isBreak = true)
+        assertTrue(alarm.acceptsDelivery(due, BOOT + 1, 0, 500L))
+        assertFalse(alarm.isBreakFromEarlierBoot { BOOT + 1 })
+    }
+
+    @Test
+    fun `an old break never turns a new countdown into a break`() {
+        takeBreak(15)
+        alarm.save(500L, BOOT + 1, 5)
+        assertNull(alarm.breakDeadline(BOOT + 1))
+        // Without a break there is nothing to check, so the boot count is not even read.
+        assertFalse(alarm.isBreakFromEarlierBoot { error("read") })
+    }
+
+    @Test
+    fun `permission lost at the end - the break stays armed and recovers`() {
+        takeBreak(5)
+        grayscale.canWrite = false
+        now += 5 * MINUTE
+        assertEquals(EnforcementTickResult.WriteFailed, fireAlarm())
+        // The receiver's retry moves the same break.
+        val retry = now + writeRetryDelayMs(MINUTE, canWriteSecureSettings = false)
+        generation = alarm.save(retry, BOOT, restore.getInterval())
+        assertTrue(serviceRuns())
+
+        grayscale.canWrite = true
+        now = retry
+        assertEquals(EnforcementTickResult.Applied, fireAlarm())
+        assertFalse(serviceRuns())
+    }
+
+    @Test
+    fun `the restore is armed before the color write and taken back when gray stays on`() {
+        var armedDuringWrite = false
+        grayscale.duringWrite = { armedDuringWrite = alarm.breakDeadline(BOOT) != null }
+        grayscale.failWrites = true
+        assertFalse(takeBreak(5))
+        assertTrue(armedDuringWrite)
+        assertTrue(grayscale.grayscaleEnabled)
+        assertFalse(alarm.hasRecord())
+    }
+
+    private companion object {
+        const val BOOT = 7
+        const val MINUTE = 60_000L
+    }
+}
