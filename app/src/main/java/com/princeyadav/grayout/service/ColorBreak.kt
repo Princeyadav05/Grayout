@@ -23,6 +23,7 @@ internal fun startColorBreak(context: Context, minutes: Int): Boolean {
                 EnforcementPrefs(prefs).getInterval(),
                 isBreak = true,
             )
+            context.isOnColorBreak()
         },
         disarm = { cancelEnforcementCountdown(context) },
     )
@@ -32,15 +33,20 @@ internal fun startColorBreak(context: Context, minutes: Int): Boolean {
 
 /**
  * Arms the restore before the color write, so a process death between the two can never leave
- * color with nothing to end it. A write that left gray on takes the restore back.
+ * color with nothing to end it. [arm] returns whether the countdown will be accepted when it is due
+ * (it is not without a boot count); if not, the break is refused and gray stays. A write that left
+ * gray on takes the restore back.
  */
 internal fun applyColorBreak(
     exclusionPrefs: ExclusionPrefs,
     grayscale: GrayscaleController,
-    arm: () -> Unit,
+    arm: () -> Boolean,
     disarm: () -> Unit,
 ): Boolean = synchronized(GrayscaleStateLock) {
-    arm()
+    if (!arm()) {
+        disarm()
+        return@synchronized false
+    }
     val success = grayscale.setGrayscale(false)
     if (grayscale.isGrayscaleEnabled()) {
         disarm()

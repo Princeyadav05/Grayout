@@ -22,9 +22,12 @@ class ColorBreakTest {
     /** What the OS would deliver, or null once cancelled. */
     private var generation: String? = null
 
-    private fun takeBreak(minutes: Int): Boolean = applyColorBreak(
+    private fun takeBreak(minutes: Int, boot: Int = BOOT): Boolean = applyColorBreak(
         exclusions, grayscale,
-        arm = { generation = alarm.save(now + minutes * MINUTE, BOOT, restore.getInterval(), isBreak = true) },
+        arm = {
+            generation = alarm.save(now + minutes * MINUTE, boot, restore.getInterval(), isBreak = true)
+            alarm.breakDeadline(boot) != null
+        },
         disarm = ::cancel,
     )
 
@@ -268,6 +271,14 @@ class ColorBreakTest {
         assertFalse(takeBreak(5))
         assertTrue(armedDuringWrite)
         assertTrue(grayscale.grayscaleEnabled)
+        assertFalse(alarm.hasRecord())
+    }
+
+    @Test
+    fun `without a boot count the break is refused and gray stays`() {
+        assertFalse(takeBreak(5, boot = -1))
+        assertTrue(grayscale.grayscaleEnabled)
+        assertEquals(0, grayscale.setGrayscaleCallCount)
         assertFalse(alarm.hasRecord())
     }
 
