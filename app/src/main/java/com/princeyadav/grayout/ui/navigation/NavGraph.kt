@@ -10,6 +10,9 @@ import android.os.Build
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +53,7 @@ import com.princeyadav.grayout.ui.screens.HomeScreen
 import com.princeyadav.grayout.ui.screens.ScheduleEditorScreen
 import com.princeyadav.grayout.ui.screens.ScheduleListScreen
 import com.princeyadav.grayout.ui.screens.SettingsScreen
+import com.princeyadav.grayout.ui.theme.GrayoutMotion
 import com.princeyadav.grayout.viewmodel.ExclusionViewModel
 import com.princeyadav.grayout.viewmodel.ExclusionViewModelFactory
 import com.princeyadav.grayout.viewmodel.HomeViewModel
@@ -116,6 +120,8 @@ private fun openUsageAccessSettings(context: Context) {
     }
 }
 
+private val screenFade = tween<Float>(GrayoutMotion.Screen, easing = GrayoutMotion.Easing)
+
 object Routes {
     const val HOME = "home"
     const val SCHEDULES = "schedules"
@@ -137,6 +143,9 @@ fun GrayoutNavGraph(
         navController = navController,
         startDestination = Routes.HOME,
         modifier = modifier,
+        // Navigation's own default is a 700 ms fade. Pop transitions default to these too.
+        enterTransition = { fadeIn(screenFade) },
+        exitTransition = { fadeOut(screenFade) },
     ) {
         composable(Routes.HOME) {
             val context = LocalContext.current

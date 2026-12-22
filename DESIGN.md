@@ -131,11 +131,12 @@ All motion constants live in the `GrayoutMotion` object in `Motion.kt`. These ar
 
 | Constant         | Value       | Usage                                                        |
 |------------------|-------------|--------------------------------------------------------------|
+| `Screen`         | 70 ms       | Fade between screens and tabs (Navigation's default is 700 ms) |
 | `Fast`           | 180 ms      | Chip flicks, pill state, press/hover, toggle thumb           |
-| `Slow`           | 320 ms      | Main state changes, card border tint, screen transitions    |
+| `Slow`           | 320 ms      | Main state changes, card border tint                        |
 | `Easing`         | `FastOutSlowInEasing` | The single easing curve everywhere             |
 
-No spring physics, no bounce, no custom easings. If you need a duration, pick `Fast` or `Slow`.
+No spring physics, no bounce, no custom easings. If you need a duration, pick `Screen`, `Fast` or `Slow`.
 
 ---
 
