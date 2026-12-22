@@ -1,6 +1,7 @@
 package com.princeyadav.grayout.service
 
 import android.app.AlarmManager
+import android.app.AppOpsManager
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -87,6 +88,12 @@ class GrayoutService : Service() {
         }
     }
 
+    private val usageListener = AppOpsManager.OnOpChangedListener { op, pkg ->
+        if (op == AppOpsManager.OPSTR_GET_USAGE_STATS && pkg == packageName) {
+            handler.post { detector.refresh() }
+        }
+    }
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -94,20 +101,21 @@ class GrayoutService : Service() {
                     isScreenInteractive = true
                     if (exclusionPrefs.getExcludedCount() > 0) detector.start()
                 }
+                Intent.ACTION_USER_PRESENT -> detector.refresh()
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenInteractive = false
                     // Wake gray, never into colour: if a live exclusion session is
                     // suppressing a previously-on grayscale, re-assert it now and reset
                     // the FSM so it re-enters cleanly on the next screen-on.
                     preGrayOnScreenOff(exclusionPrefs, grayscaleManager)
-                    detector.stop(screenOff = true)
+                    detector.stop(rememberPackage = true)
                 }
             }
         }
     }
 
     // An uninstalled excluded app can't be unticked in the picker (it has no row), and
-    // its stale entry would keep this service and the 1 s detector alive for nothing.
+    // its stale entry would keep this service and the detector alive for nothing.
     // FULLY_REMOVED fires on a real uninstall only, never on an update.
     private val packageRemovedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -148,7 +156,19 @@ class GrayoutService : Service() {
             isScreenOn = { isScreenInteractive },
             isKeyguardLocked = { keyguard.isKeyguardLocked },
             hasUsageAccess = { UsageAccess.isGranted(this) },
+            elapsedMs = SystemClock::elapsedRealtime,
+            resolveLauncher = {
+                val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                home.resolveActivity(packageManager)?.packageName
+            },
         )
+        try {
+            getSystemService(AppOpsManager::class.java).startWatchingMode(
+                AppOpsManager.OPSTR_GET_USAGE_STATS, packageName, usageListener,
+            )
+        } catch (_: SecurityException) {
+            // The detector also rechecks access periodically.
+        }
 
         isScreenInteractive = getSystemService(PowerManager::class.java).isInteractive
         ContextCompat.registerReceiver(
@@ -157,6 +177,7 @@ class GrayoutService : Service() {
             IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
@@ -214,7 +235,7 @@ class GrayoutService : Service() {
                 cancelEnforcementAlarm()
                 countdownTargetElapsedMs = 0L
                 startForeground(NOTIFICATION_ID, buildNotification(0, exclusionOnly = true))
-                if (isScreenInteractive) detector.start() else detector.stop(screenOff = true)
+                if (isScreenInteractive) detector.start() else detector.stop(rememberPackage = true)
                 return START_STICKY
             }
 
@@ -270,7 +291,7 @@ class GrayoutService : Service() {
             }
 
             if (excludedCount > 0 && isScreenInteractive) detector.start()
-            else detector.stop(screenOff = excludedCount > 0)
+            else detector.stop(rememberPackage = excludedCount > 0)
             return START_STICKY
         }
     }
@@ -309,6 +330,7 @@ class GrayoutService : Service() {
         contentResolver.unregisterContentObserver(grayscaleObserver)
         detector.stop()
         detectorScope.cancel()
+        getSystemService(AppOpsManager::class.java).stopWatchingMode(usageListener)
         unregisterReceiver(screenReceiver)
         unregisterReceiver(packageRemovedReceiver)
         countdownTargetElapsedMs = 0L

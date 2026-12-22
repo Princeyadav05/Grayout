@@ -22,20 +22,15 @@ interface ForegroundAppProvider {
      */
     fun currentForegroundPackage(): String?
 
-    /** Discard any incremental query position before the first read after wake. */
-    fun resetWindow() {}
+    /** Reset on wake. A usage-access gap also permits one validated history lookup. */
+    fun resetWindow(recoverHistory: Boolean = false) {}
 }
 
 /**
  * Production [ForegroundAppProvider] backed by [UsageStatsManager.queryEvents].
  *
- * Selects the package of the latest `MOVE_TO_FOREGROUND` event within a
- * [LOOKBACK_MS] window. The first background poll can make one conservative
- * [RECOVERY_LOOKBACK_MS] fallback query, resolving an app left open across process
- * death without repeatedly scanning history. `MOVE_TO_FOREGROUND` (value 1) is used rather than
- * `ACTIVITY_RESUMED` because the latter is API 29+ and would break the
- * minSdk-26 build; `MOVE_TO_FOREGROUND` is available since API 21 and still
- * delivered on newer releases.
+ * The first poll after process start or an access gap can recover an app
+ * that stayed open beyond the recent window. Normal polls need only resumes.
  */
 class UsageStatsForegroundProvider(
     context: Context,
@@ -47,7 +42,7 @@ class UsageStatsForegroundProvider(
 
     private val lookup = ForegroundRecoveryLookup(::queryForegroundPackage, nowMs, SystemClock::elapsedRealtime)
 
-    override fun resetWindow() = lookup.resetWindow()
+    override fun resetWindow(recoverHistory: Boolean) = lookup.resetWindow(recoverHistory)
 
     override fun currentForegroundPackage(): String? = lookup.currentForegroundPackage()
 
@@ -57,7 +52,7 @@ class UsageStatsForegroundProvider(
     @Suppress("DEPRECATION")
     private fun queryForegroundPackage(begin: Long, end: Long, validateHistory: Boolean): ForegroundSample? {
         val events = try {
-            // Filter before crossing Binder where supported. Startup history
+            // Filter before crossing Binder where supported. Recovery history
             // also needs pauses, screen-off, keyguard and reboot events.
             if (!validateHistory && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                 usageStatsManager?.queryEvents(

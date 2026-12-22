@@ -5,6 +5,8 @@ import com.princeyadav.grayout.fakes.FakeGrayscaleController
 import com.princeyadav.grayout.fakes.FakeSharedPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,7 +18,7 @@ import org.junit.Test
  * tests structurally cannot reach: [ForegroundAppDetector.lastKnownPkg]
  * carry-forward across empty reads, own-package handling, the no-op-when-zero-
  * exclusions guard, and grayscale reads only on entry. No Robolectric; the scope
- * is unused because we call [ForegroundAppDetector.tickOnce] synchronously.
+ * uses virtual time for the permission callback test.
  */
 class ForegroundAppDetectorTest {
 
@@ -27,6 +29,7 @@ class ForegroundAppDetectorTest {
     private lateinit var enforcementPrefs: EnforcementPrefs
     private lateinit var grayscale: FakeGrayscaleController
     private lateinit var provider: FakeForegroundAppProvider
+    private var now = 0L
     private var endedCount = 0
     private var grayscaleReadCount = 0
 
@@ -51,6 +54,7 @@ class ForegroundAppDetectorTest {
             isScreenOn = isScreenOn,
             hasUsageAccess = hasUsageAccess,
             isKeyguardLocked = isKeyguardLocked,
+            elapsedMs = { now },
         )
 
     @Before
@@ -62,6 +66,90 @@ class ForegroundAppDetectorTest {
         provider = FakeForegroundAppProvider()
         endedCount = 0
         grayscaleReadCount = 0
+    }
+
+    @Test
+    fun `fast polling is bounded even on Home and steady apps never wait over a second`() {
+        assertEquals(250L, foregroundPollDelayMs(1_999, onLauncher = false, inColor = false))
+        assertEquals(1_000L, foregroundPollDelayMs(2_000, onLauncher = false, inColor = false))
+        assertEquals(600L, foregroundPollDelayMs(2_000, onLauncher = false, inColor = true))
+        assertEquals(250L, foregroundPollDelayMs(7_999, onLauncher = true, inColor = false))
+        assertEquals(600L, foregroundPollDelayMs(8_000, onLauncher = true, inColor = false))
+    }
+
+    @Test
+    fun `replayed events do not extend the burst and Home is resolved once per wake`() {
+        exclusionPrefs.addExcludedPackage("color")
+        var resolutions = 0
+        val detector = ForegroundAppDetector(
+            provider, exclusionPrefs, enforcementPrefs, grayscale, own, {}, CoroutineScope(Dispatchers.Unconfined),
+            resolveLauncher = { resolutions++; "home" }, elapsedMs = { now },
+        )
+        provider.foregroundPackage = "home"
+        assertEquals(250L, detector.tickOnce())
+        now = 5_000
+        assertEquals(250L, detector.tickOnce())
+        now = 8_000
+        assertEquals(600L, detector.tickOnce())
+        provider.foregroundPackage = "color"
+        assertEquals(250L, detector.tickOnce())
+        now = 10_000
+        provider.foregroundPackage = null
+        assertEquals(600L, detector.tickOnce())
+        assertEquals(1, resolutions)
+        detector.stop(rememberPackage = true)
+        assertEquals(250L, detector.tickOnce())
+        assertEquals(2, resolutions)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `denial retries a failed restore then suspends queries until grant`() = runTest {
+        exclusionPrefs.addExcludedPackage("color")
+        grayscale.grayscaleEnabled = true
+        var granted = true
+        var queries = 0
+        var checks = 0
+        val countingProvider = object : ForegroundAppProvider {
+            override fun currentForegroundPackage(): String {
+                queries++
+                return "color"
+            }
+        }
+        val detector = ForegroundAppDetector(
+            countingProvider, exclusionPrefs, enforcementPrefs, grayscale, own, {}, backgroundScope,
+            hasUsageAccess = { checks++; granted }, elapsedMs = { testScheduler.currentTime },
+        )
+        detector.start()
+        testScheduler.runCurrent()
+        assertFalse(grayscale.grayscaleEnabled)
+
+        granted = false
+        grayscale.canWrite = false
+        detector.refresh()
+        testScheduler.runCurrent()
+        assertTrue(exclusionPrefs.isExcludedAppActive())
+        assertTrue(exclusionPrefs.wasGrayscaleOnBeforeExclusion())
+        assertEquals(2, grayscale.setGrayscaleCallCount)
+
+        grayscale.canWrite = true
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertTrue(grayscale.grayscaleEnabled)
+        assertFalse(exclusionPrefs.isExcludedAppActive())
+        testScheduler.advanceTimeBy(4_999)
+        assertEquals(3, checks)
+        assertEquals(1, queries)
+
+        granted = true
+        detector.refresh()
+        testScheduler.runCurrent()
+        assertFalse(grayscale.grayscaleEnabled)
+        assertEquals(2, queries)
+        detector.stop()
+        detector.refresh()
+        testScheduler.runCurrent()
+        assertEquals(2, queries)
     }
 
     @Test
@@ -119,7 +207,7 @@ class ForegroundAppDetectorTest {
         provider.foregroundPackage = "com.excluded"
         detector.tickOnce()
         assertTrue(preGrayOnScreenOff(exclusionPrefs, grayscale))
-        detector.stop(screenOff = true)
+        detector.stop(rememberPackage = true)
         locked = true
 
         // SCREEN_ON within ten seconds. No unlock and no newer foreground event.
@@ -143,13 +231,13 @@ class ForegroundAppDetectorTest {
         detector.tickOnce()
 
         assertTrue(preGrayOnScreenOff(exclusionPrefs, grayscale))
-        detector.stop(screenOff = true)
+        detector.stop(rememberPackage = true)
         provider.foregroundPackage = null
         detector.tickOnce()
         assertFalse(grayscale.grayscaleEnabled)
 
         assertTrue(preGrayOnScreenOff(exclusionPrefs, grayscale))
-        detector.stop(screenOff = true)
+        detector.stop(rememberPackage = true)
         provider.foregroundPackage = "com.other"
         detector.tickOnce()
         assertTrue(grayscale.grayscaleEnabled)
@@ -252,6 +340,7 @@ class ForegroundAppDetectorTest {
 
         // Access revoked: every read is now empty, so the excluded app can't be seen.
         hasAccess = false
+        now += 5_000 // Safety check if the AppOps callback is lost.
         provider.foregroundPackage = null
         detector.tickOnce()
 

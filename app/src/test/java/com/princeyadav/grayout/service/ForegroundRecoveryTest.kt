@@ -22,6 +22,25 @@ class ForegroundRecoveryTest {
     }
 
     @Test
+    fun `only an access gap rearms history recovery for an app which stayed open`() {
+        var scans = 0
+        val lookup = ForegroundRecoveryLookup({ _, _, history ->
+            if (history) {
+                scans++
+                ForegroundSample("still.open", 1)
+            } else null
+        }, { 100_000 }, { 0 })
+        assertEquals("still.open", lookup.currentForegroundPackage())
+        lookup.resetWindow()
+        assertNull(lookup.currentForegroundPackage())
+        lookup.resetWindow(recoverHistory = true)
+        lookup.resetWindow()
+        assertEquals("still.open", lookup.currentForegroundPackage())
+        assertNull(lookup.currentForegroundPackage())
+        assertEquals(2, scans)
+    }
+
+    @Test
     fun `fresh own package passes through without recovering older history`() {
         val historyFlags = mutableListOf<Boolean>()
         val lookup = ForegroundRecoveryLookup({ _, _, history ->

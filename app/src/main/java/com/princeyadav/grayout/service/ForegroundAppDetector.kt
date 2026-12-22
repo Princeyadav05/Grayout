@@ -6,20 +6,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/**
- * How often the detector samples the foreground app while armed.
- *
- * ponytail: fixed 1s, deliberately not adaptive. Backing off when the foreground
- * package looks stable would add the backoff window to enter/exit detection — the
- * user would stare at an excluded app in grayscale (or leak colour after leaving
- * one) for that whole window, regressing the feature's core promise, because the
- * change we'd react to is only observed at poll time. The cost is already bounded:
- * the loop runs only while the screen is on (whose display draw dwarfs a 1s
- * UsageStats query) AND at least one exclusion is configured (both gated by the
- * caller). Revisit with adaptive cadence only if battery profiling shows this
- * loop is a real drain.
- */
 const val POLL_INTERVAL_MS = 1_000L
+private const val ACCESS_CHECK_MS = 5_000L
+
+/**
+ * Short bursts cover unlock, app switching and choosing an app from Home.
+ * Don't poll at 4 Hz indefinitely on an idle launcher. At 600 ms a minute
+ * costs at most 100 usage queries + 12 access checks after the burst, vs
+ * 60 queries + 60 access checks with an empty window in the old loop.
+ */
+internal fun foregroundPollDelayMs(
+    sinceChangeMs: Long,
+    onLauncher: Boolean,
+    inColor: Boolean,
+): Long = when {
+    sinceChangeMs < 2_000 || (onLauncher && sinceChangeMs < 8_000) -> 250
+    onLauncher || inColor -> 600
+    else -> POLL_INTERVAL_MS
+}
 
 /** How far back [UsageStatsForegroundProvider] looks for foreground events. */
 const val LOOKBACK_MS = 10_000L
@@ -144,14 +148,20 @@ class ForegroundAppDetector(
     private val isScreenOn: () -> Boolean = { true },
     private val hasUsageAccess: () -> Boolean = { true },
     private val isKeyguardLocked: () -> Boolean = { false },
-    private val pollIntervalMs: Long = POLL_INTERVAL_MS,
+    private val resolveLauncher: () -> String? = { null },
+    private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private var loopJob: Job? = null
+
+    // Worker-only state, serialized by tickOnce.
+    private var launcher: String? = null
+    private var changedAt = 0L
+    private var accessGeneration = -1
+    private var checkAccessAt = 0L
 
     // Guarded by GrayscaleStateLock. A screen-off candidate is only usable
     // after the keyguard has gone away, and a newer foreground always wins.
     private var lastKnownPkg: String? = null
-    private var beforeSleep: String? = null
     private var waitingForUnlock = true
 
     /** Bumped by [stop] under [GrayscaleStateLock]; a read from an older generation is discarded. */
@@ -160,115 +170,137 @@ class ForegroundAppDetector(
     /** Starts the poll loop. Idempotent. */
     fun start() {
         if (loopJob?.isActive == true) return
+        val loopGeneration = synchronized(GrayscaleStateLock) { generation }
         loopJob = scope.launch {
             while (isActive) {
-                tickOnce()
-                delay(pollIntervalMs)
+                delay(tickOnce(loopGeneration))
             }
         }
     }
 
-    fun stop(screenOff: Boolean = false) {
+    /** Interrupt a pending delay without arming a stopped detector. Called on main. */
+    fun refresh() {
+        if (loopJob?.isActive != true) return
+        stop(rememberPackage = true)
+        start()
+    }
+
+    fun stop(rememberPackage: Boolean = false) {
         loopJob?.cancel()
         loopJob = null
         // A read still in flight can't publish after this, even if the screen is on again.
         synchronized(GrayscaleStateLock) {
             generation++
             waitingForUnlock = true
-            beforeSleep = if (screenOff) lastKnownPkg ?: beforeSleep else null
-            lastKnownPkg = null
+            if (!rememberPackage) lastKnownPkg = null
         }
     }
 
     /**
-     * One poll: resolve the foreground package, evaluate the pure FSM, apply.
-     * No-op when no apps are excluded. `internal` for direct unit testing.
+     * Resolve one sample and return the delay to the next. Serialize workers
+     * across stop/start without holding GrayscaleStateLock during Binder reads.
      */
-    // Serialize worker reads across a rapid stop/start. stop() never waits for Binder.
     @Synchronized
-    internal fun tickOnce() {
-        if (exclusionPrefs.getExcludedCount() == 0) return
-
+    internal fun tickOnce(expectedGeneration: Int? = null): Long {
         val readGeneration: Int
         val checkKeyguard: Boolean
         synchronized(GrayscaleStateLock) {
+            if (expectedGeneration != null && expectedGeneration != generation) return POLL_INTERVAL_MS
+            if (!isScreenOn() || exclusionPrefs.getExcludedCount() == 0) return POLL_INTERVAL_MS
             readGeneration = generation
             checkKeyguard = waitingForUnlock
         }
+
+        val now = elapsedMs()
+        // AppOps changes restart the loop. Also recheck periodically if a
+        // device drops the callback. Never query usage while access is denied.
+        if (accessGeneration != readGeneration || now >= checkAccessAt) {
+            if (!hasUsageAccess()) {
+                provider.resetWindow(recoverHistory = true)
+                return endDeniedSession(readGeneration)
+            }
+            accessGeneration = readGeneration
+            checkAccessAt = now + ACCESS_CHECK_MS
+        }
+
         // isKeyguardLocked includes swipe locks. A phone with no lock can
         // resume immediately, even without USER_PRESENT or a new app event.
-        if (checkKeyguard && isKeyguardLocked()) {
-            synchronized(GrayscaleStateLock) {
-                if (readGeneration == generation && isScreenOn()) {
-                    preGrayOnScreenOff(exclusionPrefs, grayscale)
+        if (checkKeyguard) {
+            if (isKeyguardLocked()) {
+                synchronized(GrayscaleStateLock) {
+                    if (readGeneration == generation && isScreenOn()) {
+                        preGrayOnScreenOff(exclusionPrefs, grayscale)
+                    }
                 }
+                return POLL_INTERVAL_MS
             }
-            return
+            provider.resetWindow()
+            launcher = resolveLauncher()
         }
-        if (checkKeyguard) provider.resetWindow()
         val read = provider.currentForegroundPackage()
-        if (read == null && !hasUsageAccess()) {
-            // Revoked Usage Access reads empty forever. Carrying the last package
-            // forward would hold an excluded session (colour on, enforcement skipped)
-            // indefinitely, so end it as if the user had left the app.
-            synchronized(GrayscaleStateLock) {
-                if (readGeneration != generation) return
-                beforeSleep = null
-                lastKnownPkg = null
-                if (!isScreenOn() || !exclusionPrefs.isExcludedAppActive()) return
-                applyExclusionTransition(
-                    transition = ExclusionTransition.Exit(exclusionPrefs.wasGrayscaleOnBeforeExclusion()),
-                    exclusionPrefs = exclusionPrefs,
-                    grayscale = grayscale,
-                    enforcementInterval = enforcementPrefs.getInterval(),
-                    onExclusionEnded = onExclusionEnded,
-                )
-            }
-            return
-        }
         synchronized(GrayscaleStateLock) {
-            // The detector must not mutate the FSM once the screen is off. This poll runs on
-            // a background thread, and stop()'s cooperative cancel cannot abort a tick already
-            // in progress, so a tick that began while the screen was on could otherwise land
-            // here after GrayoutService cleared the exclusion state on SCREEN_OFF, re-Enter,
-            // and undo the pre-gray (see preGrayOnScreenOff). Checked after the read so it
-            // reflects screen state at apply time; isScreenInteractive is @Volatile. It also
-            // keeps that late read out of the cache stop() just cleared.
-            if (!isScreenOn() || readGeneration != generation) return
+            // A Binder read can outlive cancellation and even a full lock/wake.
+            if (!isScreenOn() || readGeneration != generation) return POLL_INTERVAL_MS
+            if (checkKeyguard || (read != null && read != lastKnownPkg)) changedAt = now
             waitingForUnlock = false
-            lastKnownPkg = read ?: lastKnownPkg ?: beforeSleep
-            beforeSleep = null
-            val pkg = lastKnownPkg ?: return
-            if (pkg == ownPackage) return
-            val isExcluded = exclusionPrefs.isExcluded(pkg)
-            val excludedAppActive = exclusionPrefs.isExcludedAppActive()
-            // Stable polls and exits do not depend on the current system setting.
-            // Only an entry needs a fresh value to save for restoration on exit.
-            val grayscaleEnabled = if (isExcluded && !excludedAppActive) {
-                grayscale.isGrayscaleEnabled()
-            } else {
-                false
-            }
-            val transition = nextExclusionTransition(
-                foregroundPackage = pkg,
-                ownPackage = ownPackage,
-                isExcluded = isExcluded,
-                excludedAppActive = excludedAppActive,
-                grayscaleEnabled = grayscaleEnabled,
-                wasGrayscaleOnBeforeExclusion = exclusionPrefs.wasGrayscaleOnBeforeExclusion(),
+            if (read != null) lastKnownPkg = read
+            val pkg = lastKnownPkg
+            val isExcluded = pkg != null && pkg != ownPackage && exclusionPrefs.isExcluded(pkg)
+            if (pkg != null && pkg != ownPackage) applySample(pkg, isExcluded)
+            return foregroundPollDelayMs(
+                sinceChangeMs = now - changedAt,
+                onLauncher = pkg != null && (pkg == launcher || pkg == "com.android.systemui"),
+                inColor = isExcluded,
             )
-            if (transition == ExclusionTransition.None && isExcluded &&
-                exclusionPrefs.isColorRestorePending()
-            ) {
-                restoreExclusionColor(exclusionPrefs, grayscale)
-            }
+        }
+    }
+
+    private fun endDeniedSession(readGeneration: Int): Long = synchronized(GrayscaleStateLock) {
+        if (readGeneration != generation || !isScreenOn()) return POLL_INTERVAL_MS
+        lastKnownPkg = null
+        waitingForUnlock = true
+        if (exclusionPrefs.isExcludedAppActive()) {
             applyExclusionTransition(
-                transition = transition,
+                transition = ExclusionTransition.Exit(exclusionPrefs.wasGrayscaleOnBeforeExclusion()),
                 exclusionPrefs = exclusionPrefs,
                 grayscale = grayscale,
                 enforcementInterval = enforcementPrefs.getInterval(),
                 onExclusionEnded = onExclusionEnded,
             )
         }
+        // A failed restore retains the session. Keep retrying at the normal rate.
+        if (exclusionPrefs.isExcludedAppActive()) POLL_INTERVAL_MS else ACCESS_CHECK_MS
+    }
+
+    private fun applySample(pkg: String, isExcluded: Boolean) {
+        val excludedAppActive = exclusionPrefs.isExcludedAppActive()
+        // Stable polls and exits do not depend on the current system setting.
+        // Only an entry needs a fresh value to save for restoration on exit.
+        val grayscaleEnabled = if (isExcluded && !excludedAppActive) {
+            grayscale.isGrayscaleEnabled()
+        } else {
+            false
+        }
+        val transition = nextExclusionTransition(
+            foregroundPackage = pkg,
+            ownPackage = ownPackage,
+            isExcluded = isExcluded,
+            excludedAppActive = excludedAppActive,
+            grayscaleEnabled = grayscaleEnabled,
+            wasGrayscaleOnBeforeExclusion = exclusionPrefs.wasGrayscaleOnBeforeExclusion(),
+        )
+        if (transition == ExclusionTransition.None) {
+            if (isExcluded && exclusionPrefs.isColorRestorePending()) {
+                restoreExclusionColor(exclusionPrefs, grayscale)
+            }
+            return
+        }
+        applyExclusionTransition(
+            transition = transition,
+            exclusionPrefs = exclusionPrefs,
+            grayscale = grayscale,
+            enforcementInterval = enforcementPrefs.getInterval(),
+            onExclusionEnded = onExclusionEnded,
+        )
     }
 }
