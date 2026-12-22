@@ -34,7 +34,7 @@ class ScheduleEditorViewModelTest {
     @Before
     fun setUp() {
         dao = FakeScheduleDao()
-        repository = ScheduleRepository(dao)
+        repository = ScheduleRepository(dao, dispatcherRule.dispatcher)
         alarm = FakeScheduleAlarmManager()
         vm = ScheduleEditorViewModel(repository, alarm, canWriteSecureSettings = { true })
     }
@@ -173,6 +173,27 @@ class ScheduleEditorViewModelTest {
     }
 
     @Test
+    fun `delete uses the loaded primary key without reading the row again`() = runTest {
+        val id = dao.insert(testSchedule())
+        var reads = 0
+        val countingDao = object : ScheduleDao by dao {
+            override suspend fun getById(id: Long): Schedule? {
+                reads++
+                return dao.getById(id)
+            }
+        }
+        vm = ScheduleEditorViewModel(ScheduleRepository(countingDao, dispatcherRule.dispatcher), alarm, { true })
+        vm.loadSchedule(id)
+        advanceUntilIdle()
+        vm.deleteSchedule()
+        advanceUntilIdle()
+
+        assertEquals(1, reads)
+        assertTrue(dao.getAll().isEmpty())
+        assertTrue(vm.isSaved.value)
+    }
+
+    @Test
     fun `deleteSchedule removes schedule triggers reschedule and emits isSaved true`() = runTest {
         val id = dao.insert(
             Schedule(
@@ -251,7 +272,7 @@ class ScheduleEditorViewModelTest {
                 return dao.getById(id)
             }
         }
-        vm = ScheduleEditorViewModel(ScheduleRepository(delayedDao), alarm, canWriteSecureSettings = { true })
+        vm = ScheduleEditorViewModel(ScheduleRepository(delayedDao, dispatcherRule.dispatcher), alarm, canWriteSecureSettings = { true })
 
         vm.loadSchedule(id)
         assertTrue(vm.isLoading.value)
@@ -286,7 +307,7 @@ class ScheduleEditorViewModelTest {
                 return snapshot
             }
         }
-        vm = ScheduleEditorViewModel(ScheduleRepository(delayedDao), alarm, canWriteSecureSettings = { true })
+        vm = ScheduleEditorViewModel(ScheduleRepository(delayedDao, dispatcherRule.dispatcher), alarm, canWriteSecureSettings = { true })
         vm.setName("Focus")
         vm.selectPreset(setOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY))
 
@@ -319,7 +340,7 @@ class ScheduleEditorViewModelTest {
                 dao.update(schedule)
             }
         }
-        vm = ScheduleEditorViewModel(ScheduleRepository(delayedDao), alarm, canWriteSecureSettings = { true })
+        vm = ScheduleEditorViewModel(ScheduleRepository(delayedDao, dispatcherRule.dispatcher), alarm, canWriteSecureSettings = { true })
         vm.loadSchedule(id)
         advanceUntilIdle()
         vm.setName("Saved name")
@@ -350,7 +371,7 @@ class ScheduleEditorViewModelTest {
                 dao.delete(schedule)
             }
         }
-        vm = ScheduleEditorViewModel(ScheduleRepository(delayedDao), alarm, canWriteSecureSettings = { true })
+        vm = ScheduleEditorViewModel(ScheduleRepository(delayedDao, dispatcherRule.dispatcher), alarm, canWriteSecureSettings = { true })
         vm.loadSchedule(id)
         advanceUntilIdle()
 
@@ -379,7 +400,7 @@ class ScheduleEditorViewModelTest {
                 return dao.getById(id)
             }
         }
-        vm = ScheduleEditorViewModel(ScheduleRepository(failingDao), alarm, canWriteSecureSettings = { true })
+        vm = ScheduleEditorViewModel(ScheduleRepository(failingDao, dispatcherRule.dispatcher), alarm, canWriteSecureSettings = { true })
         vm.loadSchedule(id)
         advanceUntilIdle()
 
@@ -408,7 +429,7 @@ class ScheduleEditorViewModelTest {
                 return dao.insert(schedule)
             }
         }
-        vm = ScheduleEditorViewModel(ScheduleRepository(failingDao), alarm, canWriteSecureSettings = { true })
+        vm = ScheduleEditorViewModel(ScheduleRepository(failingDao, dispatcherRule.dispatcher), alarm, canWriteSecureSettings = { true })
         vm.selectPreset(DayOfWeek.entries.toSet())
         vm.save()
         advanceUntilIdle()

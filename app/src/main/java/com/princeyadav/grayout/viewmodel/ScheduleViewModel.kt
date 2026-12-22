@@ -10,9 +10,11 @@ import com.princeyadav.grayout.logic.schedulesOverlap
 import com.princeyadav.grayout.logic.todayState
 import com.princeyadav.grayout.model.Schedule
 import com.princeyadav.grayout.scheduling.AlarmScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -35,8 +37,16 @@ class ScheduleViewModel(
     private val clock: () -> Clock = { Clock.systemDefaultZone() },
 ) : ViewModel() {
 
-    val schedules = repository.getAllSchedules()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val stored = repository.getAllSchedules()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
+
+    // Only the switch previews the tap. Badges and the Today strip use committed rows.
+    private val pending = MutableStateFlow<Map<Long, Schedule>>(emptyMap())
+    val schedules = combine(stored, pending) { rows, changes ->
+        if (changes.isEmpty()) rows else rows.map { row ->
+            changes[row.id]?.let { row.copy(isEnabled = it.isEnabled) } ?: row
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _firingScheduleIds = MutableStateFlow<Set<Long>>(emptySet())
     val firingScheduleIds: StateFlow<Set<Long>> = _firingScheduleIds.asStateFlow()
@@ -50,7 +60,7 @@ class ScheduleViewModel(
 
     /** Collect only while the screen is resumed; cancellation stops the boundary timer. */
     suspend fun observeFiringState(timeChanges: Flow<Unit> = emptyFlow()) {
-        combine(schedules, timeChanges.onStart { emit(Unit) }) { currentSchedules, _ ->
+        combine(stored, timeChanges.onStart { emit(Unit) }) { currentSchedules, _ ->
             currentSchedules
         }.collectLatest { currentSchedules ->
             while (true) {
@@ -72,30 +82,57 @@ class ScheduleViewModel(
     }
 
     fun toggleEnabled(schedule: Schedule) {
+        val id = schedule.id
+        // Two taps can arrive before Compose has drawn the first change.
+        val current = pending.value[id] ?: stored.value.firstOrNull { it.id == id } ?: schedule
+        val target = current.copy(isEnabled = !current.isEnabled)
+        pending.value += id to target
         _enableError.value = null
         viewModelScope.launch {
-            // Re-enabling must not create two overlapping live windows. The editor
-            // blocks creating overlaps, but a schedule disabled while another was
-            // edited around it, or legacy data, can still collide on enable.
-            if (!schedule.isEnabled) {
-                if (!canWriteSecureSettings()) {
-                    _enableError.value = schedule.id to "Turn on the grayscale permission first."
-                    return@launch
+            var persisted = false
+            var refusal: String? = null
+            try {
+                // Finish accepted taps in order even if the screen goes away.
+                withContext(NonCancellable) {
+                    persisted = repository.setEnabled(id, target.isEnabled) {
+                        if (pending.value[id] !== target) return@setEnabled false
+                        refusal = enableRefusal(target)
+                        if (refusal != null || pending.value[id] !== target) return@setEnabled false
+                        alarmManager.invalidateCoverage()
+                        true
+                    }
+                    if (persisted) alarmManager.reschedule(repository, keepManualChoice = true)
                 }
-                val conflict = repository.getEnabledSchedules()
-                    .firstOrNull { it.id != schedule.id && schedulesOverlap(schedule, it) }
-                if (conflict != null) {
-                    _enableError.value = schedule.id to "Overlaps with \"${conflict.name}\""
-                    return@launch
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                refusal = if (persisted) {
+                    "Schedule changed, but alarms couldn't be updated."
+                } else {
+                    "Couldn't change this schedule. Try again."
                 }
             }
-            // Leaving the screen must not cancel between the commit and its alarms.
-            withContext(NonCancellable) {
-                alarmManager.invalidateCoverage()
-                repository.setEnabled(schedule.id, !schedule.isEnabled)
-                alarmManager.reschedule(repository, keepManualChoice = true)
+            if (pending.value[id] !== target) return@launch
+            if (persisted) {
+                // Room can publish after the write returns. Don't flash the old value.
+                combine(stored, pending) { rows, changes ->
+                    changes[id] !== target || rows.none { it.id == id && it.isEnabled != target.isEnabled }
+                }.first { it }
+            }
+            if (pending.value[id] === target) {
+                pending.value -= id
+                refusal?.let { _enableError.value = id to it }
             }
         }
+    }
+
+    // Runs inside the mutation lock. A second enable must see the first one's write.
+    private suspend fun enableRefusal(target: Schedule): String? {
+        if (!target.isEnabled) return null
+        if (!canWriteSecureSettings()) return "Turn on the grayscale permission first."
+        val conflict = repository.getEnabledSchedules()
+            .firstOrNull { it.id != target.id && schedulesOverlap(target, it) }
+        return conflict?.let { "Overlaps with \"${it.name}\"" }
     }
 }
 
