@@ -282,6 +282,13 @@ class ColorBreakTest {
         assertFalse(alarm.hasRecord())
     }
 
+    @Test
+    fun `an overdue break never says the service is stopping`() {
+        assertEquals("Grayscale is coming back", idleNotificationText(interval = 0, onBreak = true))
+        assertEquals("Stopping", idleNotificationText(interval = 0, onBreak = false))
+        assertEquals("Automatic restore every 5 min", idleNotificationText(interval = 5, onBreak = true))
+    }
+
     private companion object {
         const val BOOT = 7
         const val MINUTE = 60_000L

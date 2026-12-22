@@ -465,11 +465,8 @@ class GrayoutService : Service() {
         } else if (exclusionOnly) {
             builder.setContentText("Keeping chosen apps in color")
                 .setShowWhen(false)
-        } else if (interval > 0) {
-            builder.setContentText("Automatic restore every $interval min")
-                .setShowWhen(false)
         } else {
-            builder.setContentText("Stopping")
+            builder.setContentText(idleNotificationText(interval, isOnColorBreak()))
                 .setShowWhen(false)
         }
 
@@ -545,6 +542,13 @@ class GrayoutService : Service() {
         // reschedule a retry on the same PendingIntent after a failed tick.
         internal const val ENFORCEMENT_ALARM_REQUEST_CODE = 2001
     }
+}
+
+/** The notification line when nothing counts down. An overdue break waits for its alarm, or its retry, to turn gray on. */
+internal fun idleNotificationText(interval: Int, onBreak: Boolean): String = when {
+    interval > 0 -> "Automatic restore every $interval min"
+    onBreak -> "Grayscale is coming back"
+    else -> "Stopping"
 }
 
 /** The inputs of one settings-observer pass, and the countdown that was armed when it ended. */
