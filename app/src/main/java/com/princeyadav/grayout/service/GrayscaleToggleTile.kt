@@ -19,26 +19,23 @@ class GrayscaleToggleTile : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val manager = GrayscaleManager(this)
-        val wrote = manager.setGrayscale(!manager.isGrayscaleEnabled())
-        // A discarded failure left the tile dead and silent before ADB setup. If the
-        // write failed because WRITE_SECURE_SETTINGS is missing, open the app (Home),
-        // whose attention badge routes on to ADB setup. A rare non-permission write
-        // failure just refreshes.
-        if (!wrote && !manager.canWriteSecureSettings()) {
-            launchSetup()
-            return
-        }
-        updateTile()
+        // The write stays on this thread: the service cannot be destroyed until onClick
+        // returns, so closing the shade at once cannot drop the write or its correction.
+        // Without WRITE_SECURE_SETTINGS, open the app (Home), whose attention badge
+        // routes on to ADB setup.
+        if (!applyTileTap(GrayscaleManager(this)) { showTile(canWrite = true, isEnabled = it) }) launchSetup()
     }
 
     private fun updateTile() {
-        val tile = qsTile ?: return
         val manager = GrayscaleManager(this)
+        val canWrite = manager.canWriteSecureSettings()
+        showTile(canWrite, isEnabled = canWrite && manager.isGrayscaleEnabled())
+    }
+
+    private fun showTile(canWrite: Boolean, isEnabled: Boolean) {
+        val tile = qsTile ?: return
         // Kept STATE_INACTIVE (not STATE_UNAVAILABLE) when permission is missing so the
         // tile stays clickable and onClick can route to setup; the subtitle is the cue.
-        val canWrite = manager.canWriteSecureSettings()
-        val isEnabled = canWrite && manager.isGrayscaleEnabled()
         tile.state = if (isEnabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "Grayscale"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -51,6 +48,19 @@ class GrayscaleToggleTile : TileService() {
         tile.icon = Icon.createWithResource(this, R.drawable.ic_tile)
         tile.updateTile()
     }
+}
+
+/**
+ * Shows the tapped state before the write, so the tile reacts at once, and shows the real
+ * state again if the write does not stick. Returns false, with nothing shown or written,
+ * when the permission is missing.
+ */
+internal fun applyTileTap(grayscale: GrayscaleController, show: (Boolean) -> Unit): Boolean {
+    if (!grayscale.canWriteSecureSettings()) return false
+    val target = !grayscale.isGrayscaleEnabled()
+    show(target)
+    if (!grayscale.setGrayscale(target)) show(grayscale.isGrayscaleEnabled())
+    return true
 }
 
 /** Opens the app (Home routes on to ADB setup) and collapses Quick Settings. */
