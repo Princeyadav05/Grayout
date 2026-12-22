@@ -22,17 +22,21 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.princeyadav.grayout.scheduling.startForegroundServiceSafely
 import com.princeyadav.grayout.service.EnforcementPrefs
 import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayscaleManager
 import com.princeyadav.grayout.service.GrayoutService
+import com.princeyadav.grayout.service.shouldServiceRun
 import com.princeyadav.grayout.ui.components.BottomNavBar
 import com.princeyadav.grayout.ui.navigation.GrayoutNavGraph
 import com.princeyadav.grayout.ui.navigation.Routes
@@ -118,12 +122,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Bg.toArgb()),
         )
 
-        // Notifications are asked for in context (first time automatic restore is turned on), not here.
-        startForegroundService(Intent(this, GrayoutService::class.java))
-
-        (application as GrayoutApp).recoverScheduleAlarms()
-
         setContent {
+            // The service and alarm recovery share the main thread and disk with the first
+            // frame, so they start right after it is drawn.
+            LaunchedEffect(Unit) {
+                withFrameNanos {}
+                startBackgroundWork()
+            }
             GrayoutTheme {
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -162,6 +167,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun startBackgroundWork() {
+        // With restore off and no app kept in color, the service would only start to stop itself.
+        if (shouldServiceRun(enforcementPrefs.getInterval(), exclusionPrefs.getExcludedCount())) {
+            // Notifications are asked for in context (first time automatic restore is turned on), not here.
+            startForegroundServiceSafely(Intent(this, GrayoutService::class.java))
+        }
+        (application as GrayoutApp).recoverScheduleAlarms()
     }
 
     override fun onStart() {

@@ -168,7 +168,7 @@ class GrayoutService : Service() {
         // A sticky restart, boot, tile or schedule start can bring the service back
         // without MainActivity, e.g. after Android 12 kills the app for revoking
         // exact alarms and drops its schedule alarms. Rebuild them here too.
-        (application as GrayoutApp).recoverScheduleAlarms()
+        (application as GrayoutApp).recoverScheduleAlarmsOnce()
 
         _isRunning.value = true
     }

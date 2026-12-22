@@ -15,6 +15,7 @@ import com.princeyadav.grayout.service.reconcileExclusionOnStart
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
@@ -35,8 +36,17 @@ class GrayoutApp : Application() {
         },
     )
 
+    private var scheduleRecovery: Job? = null
+
+    /** For the service, which often starts right after the activity: skips work already done or running. */
+    internal fun recoverScheduleAlarmsOnce() {
+        // isCancelled is also true for a recovery that failed, so that one is retried.
+        if (scheduleRecovery?.isCancelled != false) recoverScheduleAlarms()
+    }
+
+    /** Main thread only. */
     internal fun recoverScheduleAlarms() {
-        scheduleRecoveryScope.launch {
+        scheduleRecovery = scheduleRecoveryScope.launch {
             // Force-stop removes OS alarms but leaves enabled schedules and their
             // last boundary on disk. Rebuild without replaying an active start
             // over a manual color choice in the same schedule window.
