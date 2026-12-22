@@ -49,7 +49,7 @@ class GrayoutService : Service() {
     private var countdownTargetElapsedMs = 0L
         set(value) {
             field = value
-            _restoreAtElapsed.value = value.takeIf { it > 0L }
+            _colorEnd.value = value.takeIf { it > 0L }?.let { colorEndOf(it) }
         }
 
     // Read by the detector's background poll thread (isScreenOn), written on the main
@@ -445,16 +445,23 @@ class GrayoutService : Service() {
 
         if (countdownTarget != null && countdownTarget > SystemClock.elapsedRealtime()) {
             val targetWall = restoreWallMillis(countdownTarget)
-            val targetTime = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
-                .format(java.util.Date(targetWall))
-            // The system draws the running countdown, so it costs the app no updates.
-            builder.setContentText("Grayscale comes back around $targetTime")
-                .setWhen(targetWall)
-                .setShowWhen(true)
-                .setUsesChronometer(true)
-                .setChronometerCountDown(true)
-                .addAction(0, "Turn on now", serviceAction(ACTION_RESTORE_NOW))
-            if (autoRestoreAllowedAt(targetWall + EXTEND_COLOR_MS)) {
+            val end = colorEndOf(countdownTarget)
+            val endTime = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+                .format(java.util.Date(end.wallMillis))
+            if (end.grayReturns) {
+                // The system draws the running countdown, so it costs the app no updates.
+                builder.setContentText("Grayscale comes back around $endTime")
+                    .setWhen(end.wallMillis)
+                    .setShowWhen(true)
+                    .setUsesChronometer(true)
+                    .setChronometerCountDown(true)
+            } else {
+                builder.setContentText("Color stays on after $endTime").setShowWhen(false)
+            }
+            builder.addAction(0, "Turn on now", serviceAction(ACTION_RESTORE_NOW))
+            // More minutes change nothing when a schedule ends the countdown first.
+            val scheduleDecides = !end.grayReturns || end.wallMillis < targetWall
+            if (!scheduleDecides && autoRestoreAllowedAt(targetWall + EXTEND_COLOR_MS)) {
                 builder.addAction(0, "5 more min", serviceAction(ACTION_EXTEND_COLOR))
             }
         } else if (waiting) {
@@ -523,10 +530,10 @@ class GrayoutService : Service() {
          */
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
-        private val _restoreAtElapsed = MutableStateFlow<Long?>(null)
+        private val _colorEnd = MutableStateFlow<ColorEnd?>(null)
 
-        /** Elapsed-realtime moment automatic restore turns grayscale back on, or null with no countdown. */
-        val restoreAtElapsed: StateFlow<Long?> = _restoreAtElapsed.asStateFlow()
+        /** How the running countdown ends, or null with no countdown. */
+        val colorEnd: StateFlow<ColorEnd?> = _colorEnd.asStateFlow()
 
         const val CHANNEL_ID = "grayout_service"
         const val NOTIFICATION_ID = 1

@@ -12,6 +12,7 @@ import com.princeyadav.grayout.logic.scheduleLine
 import com.princeyadav.grayout.logic.TodayState
 import com.princeyadav.grayout.logic.todayState
 import com.princeyadav.grayout.model.formatTime
+import com.princeyadav.grayout.service.ColorEnd
 import com.princeyadav.grayout.service.EnforcementPrefs
 import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayscaleController
@@ -51,8 +52,8 @@ class HomeViewModel(
     private val onRestoreSettingsChanged: () -> Unit = {},
     /** Turns grayscale off for the given minutes. False when the write failed. */
     private val startColorBreak: (Int) -> Boolean = { false },
-    /** Elapsed-realtime moment automatic restore turns grayscale back on, or null with no countdown. */
-    val restoreAtElapsed: StateFlow<Long?> = MutableStateFlow(null),
+    /** How the running countdown ends, or null with no countdown. */
+    val colorEnd: StateFlow<ColorEnd?> = MutableStateFlow(null),
 ) : ViewModel() {
 
     private val _isGrayscaleOn = MutableStateFlow(false)
@@ -282,7 +283,7 @@ class HomeViewModelFactory(
     private val notificationsAllowed: () -> Boolean,
     private val onRestoreSettingsChanged: () -> Unit,
     private val startColorBreak: (Int) -> Boolean,
-    private val restoreAtElapsed: StateFlow<Long?>,
+    private val colorEnd: StateFlow<ColorEnd?>,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -298,7 +299,7 @@ class HomeViewModelFactory(
             notificationsAllowed = notificationsAllowed,
             onRestoreSettingsChanged = onRestoreSettingsChanged,
             startColorBreak = startColorBreak,
-            restoreAtElapsed = restoreAtElapsed,
+            colorEnd = colorEnd,
         ) as T
     }
 }

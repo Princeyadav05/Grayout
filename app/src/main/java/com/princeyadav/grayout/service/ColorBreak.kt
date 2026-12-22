@@ -3,6 +3,9 @@ package com.princeyadav.grayout.service
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import com.princeyadav.grayout.scheduling.ArmedScheduleAlarm
+import com.princeyadav.grayout.scheduling.ScheduleAlarmState
+import com.princeyadav.grayout.scheduling.inScheduleWindowAt
 import com.princeyadav.grayout.scheduling.startForegroundServiceSafely
 
 /**
@@ -75,6 +78,37 @@ internal fun endOfColorBreak(
 }
 
 internal fun Context.isOnColorBreak(): Boolean = enforcementAlarmState().breakDeadline(bootCount()) != null
+
+/** What to tell the user about the running countdown: gray comes back at [wallMillis], or color stays on after it. */
+data class ColorEnd(val wallMillis: Long, val grayReturns: Boolean)
+
+/**
+ * A schedule boundary up to [restoreWallMillis] decides the screen before the countdown does. Gray comes
+ * on at a start, and at an end that another schedule still covers. Any other end cancels a break, and
+ * with automatic restore off nothing brings gray back after it.
+ */
+internal fun colorEnd(
+    restoreWallMillis: Long,
+    boundary: ArmedScheduleAlarm?,
+    interval: Int,
+    inWindowAt: (Long) -> Boolean,
+): ColorEnd {
+    val boundaryMillis = boundary?.triggerMillis?.takeIf { it <= restoreWallMillis }
+    return when {
+        boundaryMillis == null -> ColorEnd(restoreWallMillis, grayReturns = true)
+        boundary.isStart || inWindowAt(boundaryMillis) -> ColorEnd(boundaryMillis, grayReturns = true)
+        interval <= 0 -> ColorEnd(boundaryMillis, grayReturns = false)
+        else -> ColorEnd(restoreWallMillis, grayReturns = true)
+    }
+}
+
+internal fun Context.colorEndOf(countdownElapsed: Long): ColorEnd {
+    val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
+    return colorEnd(
+        restoreWallMillis(countdownElapsed), ScheduleAlarmState(prefs).read(),
+        EnforcementPrefs(prefs).getInterval(), ::inScheduleWindowAt,
+    )
+}
 
 /** A schedule boundary decides the screen again, so it ends a break. */
 internal fun endColorBreakForSchedule(context: Context) {

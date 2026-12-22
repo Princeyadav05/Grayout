@@ -2,6 +2,8 @@ package com.princeyadav.grayout.service
 
 import com.princeyadav.grayout.fakes.FakeGrayscaleController
 import com.princeyadav.grayout.fakes.FakeSharedPreferences
+import com.princeyadav.grayout.scheduling.ArmedScheduleAlarm
+import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -287,6 +289,38 @@ class ColorBreakTest {
         assertEquals("Grayscale is coming back", idleNotificationText(interval = 0, onBreak = true))
         assertEquals("Stopping", idleNotificationText(interval = 0, onBreak = false))
         assertEquals("Automatic restore every 5 min", idleNotificationText(interval = 5, onBreak = true))
+    }
+
+    /** A countdown due at 1000, with the next schedule boundary at [at]. */
+    private fun endWith(at: Long, isStart: Boolean, interval: Int = 0, covered: Boolean = false): ColorEnd {
+        val local = LocalDateTime.parse("2026-04-13T09:00")
+        val boundary = ArmedScheduleAlarm(
+            "g", 1, if (isStart) at else 0, if (isStart) at + 1 else at, isStart, local, local.plusHours(1), "UTC",
+        )
+        return colorEnd(1_000, boundary, interval) { covered }
+    }
+
+    @Test
+    fun `restore off - color stays on when the schedule ends before the break`() {
+        assertEquals(ColorEnd(900, grayReturns = false), endWith(900, isStart = false))
+        // At the same moment the schedule end wins, whichever alarm comes first.
+        assertEquals(ColorEnd(1_000, grayReturns = false), endWith(1_000, isStart = false))
+        assertEquals(ColorEnd(1_000, grayReturns = true), endWith(1_001, isStart = false))
+        assertEquals(ColorEnd(1_000, grayReturns = true), colorEnd(1_000, null, 0) { false })
+    }
+
+    @Test
+    fun `gray comes back at a schedule start before the break ends, and at an end into another schedule`() {
+        for (interval in listOf(0, 5)) {
+            assertEquals(ColorEnd(900, grayReturns = true), endWith(900, isStart = true, interval))
+            assertEquals(ColorEnd(900, grayReturns = true), endWith(900, isStart = false, interval, covered = true))
+            assertEquals(ColorEnd(1_000, grayReturns = true), endWith(1_001, isStart = true, interval))
+        }
+    }
+
+    @Test
+    fun `restore on - a schedule end does not promise that color stays`() {
+        assertEquals(ColorEnd(1_000, grayReturns = true), endWith(900, isStart = false, interval = 5))
     }
 
     private companion object {

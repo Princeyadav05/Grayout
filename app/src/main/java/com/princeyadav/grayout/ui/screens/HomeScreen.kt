@@ -64,8 +64,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.princeyadav.grayout.R
 import com.princeyadav.grayout.logic.TodayState
 import com.princeyadav.grayout.model.formatTime
+import com.princeyadav.grayout.service.ColorEnd
 import com.princeyadav.grayout.service.EnforcementPrefs
-import com.princeyadav.grayout.service.restoreWallMillis
 import com.princeyadav.grayout.ui.components.Chevron
 import com.princeyadav.grayout.ui.components.GrayoutCard
 import com.princeyadav.grayout.ui.components.GrayoutToggle
@@ -101,7 +101,7 @@ internal fun HomeScreen(
     onShowSetup: () -> Unit,
     onRetryToggle: () -> Unit,
     onFixUsageAccess: () -> Unit,
-    restoreAtElapsed: Long?,
+    colorEnd: ColorEnd?,
     onlyDuringSchedules: Boolean,
     onOnlyDuringSchedulesChange: (Boolean) -> Unit,
     showNotificationPrompt: Boolean,
@@ -140,7 +140,7 @@ internal fun HomeScreen(
 
         RestoreCard(
             enforcementInterval = enforcementInterval,
-            restoreAtElapsed = restoreAtElapsed.takeIf { !isGrayscaleOn },
+            colorEnd = colorEnd.takeIf { !isGrayscaleOn },
             onIntervalChange = onEnforcementIntervalChange,
             onlyDuringSchedules = onlyDuringSchedules,
             onOnlyDuringSchedulesChange = onOnlyDuringSchedulesChange,
@@ -461,8 +461,8 @@ private fun ToggleFailureRow(target: Boolean, onRetry: () -> Unit) {
 @Composable
 private fun RestoreCard(
     enforcementInterval: Int,
-    /** When the running countdown ends, or null when there is none. */
-    restoreAtElapsed: Long?,
+    /** How the running countdown ends, or null when there is none. */
+    colorEnd: ColorEnd?,
     onIntervalChange: (Int) -> Unit,
     onlyDuringSchedules: Boolean,
     onOnlyDuringSchedulesChange: (Boolean) -> Unit,
@@ -494,10 +494,11 @@ private fun RestoreCard(
                         text = when {
                             // Before setup nothing can turn grayscale on yet, so no line may imply it already works.
                             !isPermissionGranted -> "Takes effect after setup."
+                            colorEnd?.grayReturns == false -> "Color stays on after ${restoreTimeText(colorEnd.wallMillis)}."
                             // With restore off, only a color break counts down.
-                            restoreAtElapsed != null && enforcementInterval <= 0 ->
-                                "Color break until ${restoreTimeText(restoreAtElapsed)}."
-                            restoreAtElapsed != null -> "Comes back at ${restoreTimeText(restoreAtElapsed)}."
+                            colorEnd != null && enforcementInterval <= 0 ->
+                                "Color break until ${restoreTimeText(colorEnd.wallMillis)}."
+                            colorEnd != null -> "Comes back at ${restoreTimeText(colorEnd.wallMillis)}."
                             enforcementInterval <= 0 -> "Schedules still apply."
                             onlyDuringSchedules -> "Only during schedules."
                             else -> "Turns grayscale back on."
@@ -620,17 +621,17 @@ private fun NotificationPromptCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-/** The countdown's end as a clock time. Read again on resume, so a new clock or time zone shows up. */
+/** Format the countdown again on resume so a new time zone shows up. */
 @Composable
-private fun restoreTimeText(restoreAtElapsed: Long): String {
+private fun restoreTimeText(wallMillis: Long): String {
     val is24Hour = rememberIs24HourFormat()
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         resumes++
         onPauseOrDispose {}
     }
-    return remember(restoreAtElapsed, is24Hour, resumes) {
-        val at = Instant.ofEpochMilli(restoreWallMillis(restoreAtElapsed)).atZone(ZoneId.systemDefault())
+    return remember(wallMillis, is24Hour, resumes) {
+        val at = Instant.ofEpochMilli(wallMillis).atZone(ZoneId.systemDefault())
         formatTime(at.hour, at.minute, is24Hour)
     }
 }

@@ -185,7 +185,7 @@ fun GrayoutNavGraph(
             val toggleFailedTarget by homeViewModel.toggleFailedTarget.collectAsStateWithLifecycle()
             var showSetup by remember { mutableStateOf(false) }
             val showNotificationPrompt by homeViewModel.showNotificationPrompt.collectAsStateWithLifecycle()
-            val restoreAtElapsed by homeViewModel.restoreAtElapsed.collectAsStateWithLifecycle()
+            val colorEnd by homeViewModel.colorEnd.collectAsStateWithLifecycle()
             val onlyDuringSchedules by homeViewModel.onlyDuringSchedules.collectAsStateWithLifecycle()
             val notificationPermission = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission(),
@@ -226,7 +226,7 @@ fun GrayoutNavGraph(
                 onShowSetup = { showSetup = true },
                 onRetryToggle = homeViewModel::retryFailedToggle,
                 onFixUsageAccess = { openUsageAccessSettings(context) },
-                restoreAtElapsed = restoreAtElapsed,
+                colorEnd = colorEnd,
                 onlyDuringSchedules = onlyDuringSchedules,
                 onOnlyDuringSchedulesChange = homeViewModel::setOnlyDuringSchedules,
                 showNotificationPrompt = showNotificationPrompt,

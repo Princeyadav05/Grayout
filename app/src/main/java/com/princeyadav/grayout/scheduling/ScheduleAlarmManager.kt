@@ -25,6 +25,7 @@ import com.princeyadav.grayout.service.GrayscaleController
 import com.princeyadav.grayout.service.GrayscaleStateLock
 import com.princeyadav.grayout.service.applyScheduleGrayscale
 import com.princeyadav.grayout.service.endColorBreakForSchedule
+import com.princeyadav.grayout.service.isOnColorBreak
 import com.princeyadav.grayout.service.writeRetryDelayMs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
@@ -106,7 +107,8 @@ class ScheduleAlarmManager(
             if (reconciliationState.read() != null) scheduleReconciliationRetry()
             // Clock, zone and update changes can move coverage without any grayscale write.
             val restore = EnforcementPrefs(prefs)
-            if (restore.getInterval() > 0 && restore.isOnlyDuringSchedules()) {
+            // A running break names the next boundary, so it must hear about them too.
+            if ((restore.getInterval() > 0 && restore.isOnlyDuringSchedules()) || context.isOnColorBreak()) {
                 context.startForegroundServiceSafely(Intent(context, GrayoutService::class.java))
             }
         }
@@ -235,8 +237,11 @@ class ScheduleAlarmManager(
         if (reconciliationState.read() != null) scheduleReconciliationRetry()
 
         val restore = EnforcementPrefs(prefs)
-        // Schedule-only restore must re-check a pending countdown whenever coverage may have changed.
-        if (restore.getInterval() > 0 && (isCurrentlyInSchedule || restore.isOnlyDuringSchedules())) {
+        // Schedule-only restore must re-check a pending countdown whenever coverage may have changed,
+        // and a running break names the next boundary.
+        if ((restore.getInterval() > 0 && (isCurrentlyInSchedule || restore.isOnlyDuringSchedules())) ||
+            context.isOnColorBreak()
+        ) {
             context.startForegroundServiceSafely(Intent(context, GrayoutService::class.java))
         }
     }
