@@ -1,0 +1,18 @@
+# Code Android compiles ahead of time after install, so launch and first taps skip the interpreter.
+# Compose ships its own rules; these cover the app and the libraries that ship none.
+HSPLcom/princeyadav/grayout/**->**(**)**
+Lcom/princeyadav/grayout/**;
+HSPLkotlinx/coroutines/**->**(**)**
+Lkotlinx/coroutines/**;
+HSPLandroidx/navigation/**->**(**)**
+Landroidx/navigation/**;
+HSPLandroidx/room/**->**(**)**
+Landroidx/room/**;
+HSPLandroidx/sqlite/**->**(**)**
+Landroidx/sqlite/**;
+HSPLandroidx/lifecycle/**->**(**)**
+Landroidx/lifecycle/**;
+HSPLandroidx/savedstate/**->**(**)**
+Landroidx/savedstate/**;
+HSPLandroidx/activity/**->**(**)**
+Landroidx/activity/**;
