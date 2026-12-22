@@ -242,6 +242,7 @@ class ScheduleViewModelTest {
         advanceUntilIdle()
         assertTrue(viewModel.schedules.value.single().isEnabled)
         assertEquals(id to "Couldn't change this schedule. Try again.", viewModel.enableError.value)
+        assertEquals("coverage is rebuilt after the failed write", listOf("invalidate", "reschedule"), alarm.calls)
 
         fail = false
         viewModel.toggleEnabled(row)

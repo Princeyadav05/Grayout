@@ -109,6 +109,7 @@ class ScheduleViewModel(
                 refusal = if (persisted) {
                     "Schedule changed, but alarms couldn't be updated."
                 } else {
+                    withContext(NonCancellable) { alarmManager.recoverFromFailedWrite(repository) }
                     "Couldn't change this schedule. Try again."
                 }
             }

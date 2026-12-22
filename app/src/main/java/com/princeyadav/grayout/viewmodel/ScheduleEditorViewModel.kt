@@ -202,6 +202,7 @@ class ScheduleEditorViewModel(
                 _overlapError.value = if (didPersist) {
                     "Schedule saved, but alarms couldn't be updated. Tap Save to retry."
                 } else {
+                    withContext(NonCancellable) { alarmManager.recoverFromFailedWrite(repository) }
                     "Couldn't save this schedule. Try again."
                 }
             } finally {
@@ -233,6 +234,7 @@ class ScheduleEditorViewModel(
                 _overlapError.value = if (didDelete) {
                     "Schedule deleted, but alarms couldn't be updated. Tap Delete schedule to retry."
                 } else {
+                    withContext(NonCancellable) { alarmManager.recoverFromFailedWrite(repository) }
                     "Couldn't delete this schedule. Try again."
                 }
             } finally {

@@ -1,6 +1,7 @@
 package com.princeyadav.grayout.scheduling
 
 import com.princeyadav.grayout.data.ScheduleRepository
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Abstraction over the alarm-rescheduling surface used by [ScheduleAlarmManager].
@@ -23,4 +24,18 @@ interface AlarmScheduler {
      * until the next reschedule or reconcile rebuilds it.
      */
     fun invalidateCoverage() {}
+
+    /**
+     * After a failed schedule write: [invalidateCoverage] already dropped the snapshot, so rebuild
+     * it from the rows that are still there. Best effort; the next launch rebuilds it as well.
+     */
+    suspend fun recoverFromFailedWrite(repository: ScheduleRepository) {
+        try {
+            reschedule(repository, keepManualChoice = true)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // The write error is what the user sees and can retry.
+        }
+    }
 }
