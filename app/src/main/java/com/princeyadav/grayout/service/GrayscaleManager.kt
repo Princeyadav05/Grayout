@@ -12,7 +12,7 @@ import android.provider.Settings
  * Settings.Secure applier over the pure [daltonizerPlan] decision logic, plus:
  *
  * - **Verified writes:** a single `putInt` can be silently dropped or clobbered
- *   by a competing display feature, so [applyAndVerify] reads back and retries
+ *   by a competing display feature, so [writeDaltonizerState] reads back and retries
  *   once. `setGrayscale` only returns true when the value actually stuck.
  * - **Baseline preservation:** the daltonizer is a shared system facility (a
  *   colour-blind user's correction lives here too), so the user's pre-Grayout
@@ -48,14 +48,16 @@ class GrayscaleManager internal constructor(
             return@synchronized clearPendingActivation()
         }
         // Persist ownership and its baseline together before touching the system.
-        // A failed enable may change only the flag, leaving a correction enabled
-        // that was previously disabled. A recreated manager must recover that
-        // exact intermediate state instead of adopting it as a new user setting.
+        // A failed enable may change only the mode, losing the user's own one. A
+        // recreated manager must recover that exact intermediate state instead of
+        // adopting it as a new user setting.
         val success = if (enabled && !savePendingActivation(plan.captureBaseline)) {
             false
         } else {
             try {
-                applyAndVerify(plan.write)
+                writeDaltonizerState(current, plan.write, ::readSetting) { key, value ->
+                    writeSetting(contentResolver, key, value)
+                }
             } catch (_: SecurityException) {
                 false
             }
@@ -77,31 +79,12 @@ class GrayscaleManager internal constructor(
             PackageManager.PERMISSION_GRANTED
 
     private fun readState(): DaltonizerState = DaltonizerState(
-        enabled = Settings.Secure.getInt(contentResolver, DALTONIZER_ENABLED, 0),
-        mode = Settings.Secure.getInt(contentResolver, DALTONIZER_MODE, -1),
+        enabled = readSetting(DALTONIZER_ENABLED),
+        mode = readSetting(DALTONIZER_MODE),
     )
 
-    /**
-     * Writes [target], reads it back, and retries once if it didn't stick. Same
-     * ContentProvider, so the read-back reflects the write synchronously — no
-     * delay or background thread needed. Returns whether the value holds.
-     */
-    private fun applyAndVerify(target: DaltonizerState): Boolean {
-        writeState(target)
-        if (readState() == target) return true
-        writeState(target)
-        return readState() == target
-    }
-
-    private fun writeState(state: DaltonizerState) {
-        writeSetting(contentResolver, DALTONIZER_ENABLED, state.enabled)
-        // A silently rejected flag write must not turn a failed restore into
-        // (1, correctionMode). That looks like external correction to the next
-        // disable, which would otherwise preserve it and falsely report success.
-        // Keep monochromacy until the flag sticks so a later retry can recover.
-        if (Settings.Secure.getInt(contentResolver, DALTONIZER_ENABLED, 0) != state.enabled) return
-        writeSetting(contentResolver, DALTONIZER_MODE, state.mode)
-    }
+    private fun readSetting(key: String): Int =
+        Settings.Secure.getInt(contentResolver, key, if (key == DALTONIZER_ENABLED) 0 else -1)
 
     private fun readBaseline(): DaltonizerState? {
         if (!prefs.getBoolean(KEY_BASELINE_CAPTURED, false)) return null
@@ -128,8 +111,6 @@ class GrayscaleManager internal constructor(
         prefs.edit().remove(KEY_ACTIVATION_PENDING).commit()
 
     companion object {
-        private const val DALTONIZER_ENABLED = "accessibility_display_daltonizer_enabled"
-        private const val DALTONIZER_MODE = "accessibility_display_daltonizer"
         private const val KEY_BASELINE_CAPTURED = "daltonizer_baseline_captured"
         private const val KEY_BASELINE_ENABLED = "daltonizer_baseline_enabled"
         private const val KEY_BASELINE_MODE = "daltonizer_baseline_mode"
