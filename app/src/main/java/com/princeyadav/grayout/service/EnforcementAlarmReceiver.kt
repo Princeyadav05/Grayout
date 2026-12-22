@@ -69,9 +69,10 @@ class EnforcementAlarmReceiver : BroadcastReceiver() {
                     // A late (inexact/Doze) delivery past the window end: let the service
                     // replace its "comes back around" countdown with the waiting text. The same
                     // goes for a countdown that ended inside a kept-in-color app: no setting
-                    // changes there, so the service would not hear about it.
+                    // changes there, so the service would not hear about it. After a break the
+                    // service also has to stop, which clears an old "permission lost" notification.
                     val waiting = enforcementPrefs.isOnlyDuringSchedules() && !inWindow
-                    if (waiting || result == EnforcementTickResult.Skipped) refreshServiceNotification(context)
+                    if (waiting || onBreak || result == EnforcementTickResult.Skipped) refreshServiceNotification(context)
                 }
             }
         }
