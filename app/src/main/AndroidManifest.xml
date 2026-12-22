@@ -77,11 +77,13 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
-        <!-- Compose text would otherwise load a downloadable emoji font on every launch. The system emoji are enough here. -->
+        <!-- Compose text would otherwise load a downloadable emoji font on every launch. The system emoji are enough here.
+             MissingClass: the provider comes with a library of Compose, which lint does not see. -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
             android:exported="false"
+            tools:ignore="MissingClass"
             tools:node="merge">
             <meta-data
                 android:name="androidx.emoji2.text.EmojiCompatInitializer"
