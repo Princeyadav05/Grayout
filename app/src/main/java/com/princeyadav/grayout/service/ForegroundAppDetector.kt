@@ -8,6 +8,8 @@ import kotlinx.coroutines.launch
 
 const val POLL_INTERVAL_MS = 1_000L
 private const val ACCESS_CHECK_MS = 5_000L
+private const val LOCKED_RESTART_LOOKBACK_MS = 10 * 60_000L
+private const val COVERING_RECHECK_MS = 300L
 
 /**
  * Short bursts cover unlock, app switching and choosing an app from Home.
@@ -165,8 +167,17 @@ class ForegroundAppDetector(
     private var lastKnownPkg: String? = null
     private var waitingForUnlock = true
 
-    /** Last screen-off, guarded by [GrayscaleStateLock]. Only a later resume can cover the lock screen. */
-    private var screenOffAt = wallMs()
+    /**
+     * Where to start looking for an app over the lock screen, guarded by [GrayscaleStateLock]: just
+     * before the last wake. A service restarted while locked never saw the wake, so it looks further
+     * back. Either way the history check drops anything from before the lock.
+     */
+    private var lockedSearchFrom = wallMs() - LOCKED_RESTART_LOOKBACK_MS
+    private var screenWasOff = false
+
+    /** The app seen over the lock screen, and whether the last read missed it. Guarded by [GrayscaleStateLock]. */
+    private var coveringApp: String? = null
+    private var coveringMissed = false
 
     /** Bumped by [stop] under [GrayscaleStateLock]; a read from an older generation is discarded. */
     private var generation = 0
@@ -174,7 +185,11 @@ class ForegroundAppDetector(
     /** Starts the poll loop. Idempotent. */
     fun start() {
         if (loopJob?.isActive == true) return
-        val loopGeneration = synchronized(GrayscaleStateLock) { generation }
+        val loopGeneration = synchronized(GrayscaleStateLock) {
+            if (screenWasOff) lockedSearchFrom = wallMs() - LOOKBACK_MS
+            screenWasOff = false
+            generation
+        }
         loopJob = scope.launch {
             while (isActive) {
                 delay(tickOnce(loopGeneration))
@@ -196,7 +211,10 @@ class ForegroundAppDetector(
         synchronized(GrayscaleStateLock) {
             generation++
             waitingForUnlock = true
-            if (!isScreenOn()) screenOffAt = wallMs()
+            if (!isScreenOn()) {
+                screenWasOff = true
+                coveringApp = null
+            }
             if (!rememberPackage) lastKnownPkg = null
         }
     }
@@ -215,7 +233,7 @@ class ForegroundAppDetector(
             if (!isScreenOn() || exclusionPrefs.getExcludedCount() == 0) return POLL_INTERVAL_MS
             readGeneration = generation
             checkKeyguard = waitingForUnlock
-            lockedSince = screenOffAt
+            lockedSince = lockedSearchFrom
         }
 
         val now = elapsedMs()
@@ -248,6 +266,9 @@ class ForegroundAppDetector(
             }
             if (checkKeyguard || (read != null && read != lastKnownPkg)) changedAt = now
             waitingForUnlock = false
+            // Unlocking under the covering app sends no new resume for it.
+            coveringApp?.let { lastKnownPkg = it }
+            coveringApp = null
             if (read != null) lastKnownPkg = read
             val pkg = lastKnownPkg
             val isExcluded = pkg != null && pkg != ownPackage && exclusionPrefs.isExcluded(pkg)
@@ -266,12 +287,19 @@ class ForegroundAppDetector(
         synchronized(GrayscaleStateLock) {
             if (!isScreenOn() || readGeneration != generation) return POLL_INTERVAL_MS
             val isExcluded = covering != null && covering != ownPackage && exclusionPrefs.isExcluded(covering)
+            if (covering == null && coveringApp != null && !coveringMissed) {
+                // An app that switches between its own screens is briefly not in front. Ask once more.
+                coveringMissed = true
+                return COVERING_RECHECK_MS
+            }
+            coveringMissed = false
             if (covering == null) {
-                preGrayOnScreenOff(exclusionPrefs, grayscale)
+                // Closing the covering app is a normal exit. Otherwise only make sure the lock screen is gray.
+                if (coveringApp != null) endSession() else preGrayOnScreenOff(exclusionPrefs, grayscale)
             } else if (covering != ownPackage) {
-                lastKnownPkg = covering
                 applySample(covering, isExcluded)
             }
+            coveringApp = covering
             return foregroundPollDelayMs(now - changedAt, onLauncher = false, inColor = isExcluded)
         }
     }
@@ -280,17 +308,20 @@ class ForegroundAppDetector(
         if (readGeneration != generation || !isScreenOn()) return POLL_INTERVAL_MS
         lastKnownPkg = null
         waitingForUnlock = true
-        if (exclusionPrefs.isExcludedAppActive()) {
-            applyExclusionTransition(
-                transition = ExclusionTransition.Exit(exclusionPrefs.wasGrayscaleOnBeforeExclusion()),
-                exclusionPrefs = exclusionPrefs,
-                grayscale = grayscale,
-                enforcementInterval = enforcementPrefs.getInterval(),
-                onExclusionEnded = onExclusionEnded,
-            )
-        }
+        endSession()
         // A failed restore retains the session. Keep retrying at the normal rate.
         if (exclusionPrefs.isExcludedAppActive()) POLL_INTERVAL_MS else ACCESS_CHECK_MS
+    }
+
+    private fun endSession() {
+        if (!exclusionPrefs.isExcludedAppActive()) return
+        applyExclusionTransition(
+            transition = ExclusionTransition.Exit(exclusionPrefs.wasGrayscaleOnBeforeExclusion()),
+            exclusionPrefs = exclusionPrefs,
+            grayscale = grayscale,
+            enforcementInterval = enforcementPrefs.getInterval(),
+            onExclusionEnded = onExclusionEnded,
+        )
     }
 
     private fun applySample(pkg: String, isExcluded: Boolean) {

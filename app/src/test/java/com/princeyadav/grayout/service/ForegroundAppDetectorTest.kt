@@ -237,9 +237,57 @@ class ForegroundAppDetectorTest {
         assertTrue(exclusionPrefs.isExcludedAppActive())
 
         provider.overLockScreen = null
-        detector.tickOnce()
+        repeat(2) { detector.tickOnce() }
         assertTrue(grayscale.grayscaleEnabled)
         assertFalse(exclusionPrefs.isExcludedAppActive())
+    }
+
+    @Test
+    fun `closing an app over the lock screen after an ended countdown still restores gray`() {
+        exclusionPrefs.addExcludedPackage("com.camera")
+        enforcementPrefs.setInterval(5)
+        grayscale.grayscaleEnabled = false
+        val detector = detector(isKeyguardLocked = { true })
+        provider.overLockScreen = "com.camera"
+        detector.tickOnce()
+        assertTrue(exclusionPrefs.isExcludedAppActive())
+
+        provider.overLockScreen = null
+        repeat(2) { detector.tickOnce() }
+        assertFalse(exclusionPrefs.isExcludedAppActive())
+        assertEquals(1, endedCount)
+    }
+
+    @Test
+    fun `an app over the lock screen keeps color while it switches its own screens`() {
+        exclusionPrefs.addExcludedPackage("com.camera")
+        grayscale.grayscaleEnabled = true
+        val detector = detector(isKeyguardLocked = { true })
+        for (seen in listOf("com.camera", null, "com.camera", null, "com.camera")) {
+            provider.overLockScreen = seen
+            detector.tickOnce()
+            assertFalse(grayscale.grayscaleEnabled)
+        }
+    }
+
+    @Test
+    fun `after unlock only an app that still covers the lock screen counts as in front`() {
+        exclusionPrefs.addExcludedPackage("com.camera")
+        grayscale.grayscaleEnabled = true
+        for (closedFirst in listOf(true, false)) {
+            var locked = true
+            val detector = detector(isKeyguardLocked = { locked })
+            provider.foregroundPackage = null
+            provider.overLockScreen = "com.camera"
+            detector.tickOnce()
+            if (closedFirst) {
+                provider.overLockScreen = null
+                repeat(2) { detector.tickOnce() }
+            }
+            locked = false
+            detector.tickOnce()
+            assertEquals(!closedFirst, exclusionPrefs.isExcludedAppActive())
+        }
     }
 
     @Test
