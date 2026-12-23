@@ -64,15 +64,19 @@ fun isGrayscaleOn(state: DaltonizerState): Boolean =
  *   so its only partial state is the baseline with mode 0. That exact state is ours to
  *   restore. Enabled == 1 with the baseline mode is the user's own correction, turned on
  *   after a failed enable, and is preserved.
+ * - [flagFirstActivation] marks a record from 1.5.0 or older, which wrote the flag first.
+ *   There, enabled == 1 with the baseline mode is the unfinished enable.
  */
 fun daltonizerPlan(
     enable: Boolean,
     current: DaltonizerState,
     baseline: DaltonizerState?,
     activationPending: Boolean = false,
+    flagFirstActivation: Boolean = false,
 ): DaltonizerPlan {
     val incompleteActivation = activationPending && baseline != null &&
-        current == baseline.copy(mode = GRAYSCALE_ON_STATE.mode)
+        (current == baseline.copy(mode = GRAYSCALE_ON_STATE.mode) ||
+            (flagFirstActivation && current == baseline.copy(enabled = GRAYSCALE_ON_STATE.enabled)))
     return if (enable) {
         val capture = if (isGrayscaleOn(current) || incompleteActivation) null else current
         DaltonizerPlan(write = GRAYSCALE_ON_STATE, captureBaseline = capture)

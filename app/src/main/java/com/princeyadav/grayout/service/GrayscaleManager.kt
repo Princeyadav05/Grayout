@@ -43,6 +43,7 @@ class GrayscaleManager internal constructor(
             current = current,
             baseline = readBaseline(),
             activationPending = prefs.getBoolean(KEY_ACTIVATION_PENDING, false),
+            flagFirstActivation = !prefs.getBoolean(KEY_ACTIVATION_MODE_FIRST, false),
         )
         if (current == plan.write) {
             return@synchronized clearPendingActivation()
@@ -100,6 +101,8 @@ class GrayscaleManager internal constructor(
             editor.putBoolean(KEY_BASELINE_CAPTURED, true)
                 .putInt(KEY_BASELINE_ENABLED, it.enabled)
                 .putInt(KEY_BASELINE_MODE, it.mode)
+                // Only with a new baseline: a retry of an older build's record keeps its meaning.
+                .putBoolean(KEY_ACTIVATION_MODE_FIRST, true)
         }
         return editor.commit()
     }
@@ -115,6 +118,7 @@ class GrayscaleManager internal constructor(
         private const val KEY_BASELINE_ENABLED = "daltonizer_baseline_enabled"
         private const val KEY_BASELINE_MODE = "daltonizer_baseline_mode"
         private const val KEY_ACTIVATION_PENDING = "daltonizer_activation_pending"
+        private const val KEY_ACTIVATION_MODE_FIRST = "daltonizer_activation_mode_first"
         val DALTONIZER_ENABLED_URI: Uri = Settings.Secure.getUriFor(DALTONIZER_ENABLED)
         val DALTONIZER_MODE_URI: Uri = Settings.Secure.getUriFor(DALTONIZER_MODE)
     }

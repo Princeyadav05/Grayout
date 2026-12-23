@@ -215,6 +215,20 @@ class DaltonizerPlanTest {
     }
 
     @Test
+    fun `an unfinished enable left by a flag-first build keeps its baseline`() {
+        val baseline = DaltonizerState(0, 12)
+        val partial = DaltonizerState(1, 12)
+        assertEquals(
+            DaltonizerPlan(write = GRAYSCALE_ON_STATE, captureBaseline = null),
+            daltonizerPlan(true, partial, baseline, activationPending = true, flagFirstActivation = true),
+        )
+        assertEquals(
+            DaltonizerPlan(write = baseline, captureBaseline = null),
+            daltonizerPlan(false, partial, baseline, activationPending = true, flagFirstActivation = true),
+        )
+    }
+
+    @Test
     fun `incomplete activation does not own a different external mode`() {
         val external = DaltonizerState(1, 13)
         assertEquals(
