@@ -57,7 +57,8 @@ import com.princeyadav.grayout.ui.theme.GrayoutTheme
 
 @Composable
 internal fun ScheduleListScreen(
-    schedules: List<Schedule>,
+    /** Null until the first rows are loaded: the screen then shows only its header. */
+    schedules: List<Schedule>?,
     onAddSchedule: () -> Unit,
     onEditSchedule: (Long) -> Unit,
     onToggleEnabled: (Schedule) -> Unit,
@@ -127,7 +128,7 @@ internal fun ScheduleListScreen(
             Spacer(modifier = Modifier.height(dimens.sectionGap))
         }
 
-        if (schedules.isEmpty()) {
+        if (schedules?.isEmpty() == true) {
             item {
                 GrayoutCard(wash = true) {
                     Column(
@@ -154,7 +155,7 @@ internal fun ScheduleListScreen(
                     }
                 }
             }
-        } else {
+        } else if (schedules != null) {
             if (today != null) {
                 item {
                     TodayCard(today = today, is24Hour = is24Hour, isPermissionGranted = isPermissionGranted)

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,16 +38,17 @@ class ScheduleViewModel(
     private val clock: () -> Clock = { Clock.systemDefaultZone() },
 ) : ViewModel() {
 
-    private val stored = repository.getAllSchedules()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
+    // Null until the first rows arrive, so an unloaded list never looks like an empty one.
+    private val stored: StateFlow<List<Schedule>?> = repository.getAllSchedules()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
     // Only the switch previews the tap. Badges and the Today strip use committed rows.
     private val pending = MutableStateFlow<Map<Long, Schedule>>(emptyMap())
-    val schedules = combine(stored, pending) { rows, changes ->
-        if (changes.isEmpty()) rows else rows.map { row ->
+    val schedules: StateFlow<List<Schedule>?> = combine(stored, pending) { rows, changes ->
+        if (changes.isEmpty()) rows else rows?.map { row ->
             changes[row.id]?.let { row.copy(isEnabled = it.isEnabled) } ?: row
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val _firingScheduleIds = MutableStateFlow<Set<Long>>(emptySet())
     val firingScheduleIds: StateFlow<Set<Long>> = _firingScheduleIds.asStateFlow()
@@ -60,7 +62,7 @@ class ScheduleViewModel(
 
     /** Collect only while the screen is resumed; cancellation stops the boundary timer. */
     suspend fun observeFiringState(timeChanges: Flow<Unit> = emptyFlow()) {
-        combine(stored, timeChanges.onStart { emit(Unit) }) { currentSchedules, _ ->
+        combine(stored.filterNotNull(), timeChanges.onStart { emit(Unit) }) { currentSchedules, _ ->
             currentSchedules
         }.collectLatest { currentSchedules ->
             while (true) {
@@ -84,7 +86,7 @@ class ScheduleViewModel(
     fun toggleEnabled(schedule: Schedule) {
         val id = schedule.id
         // Two taps can arrive before Compose has drawn the first change.
-        val current = pending.value[id] ?: stored.value.firstOrNull { it.id == id } ?: schedule
+        val current = pending.value[id] ?: stored.value?.firstOrNull { it.id == id } ?: schedule
         val target = current.copy(isEnabled = !current.isEnabled)
         pending.value += id to target
         _enableError.value = null
@@ -117,7 +119,7 @@ class ScheduleViewModel(
             if (persisted) {
                 // Room can publish after the write returns. Don't flash the old value.
                 combine(stored, pending) { rows, changes ->
-                    changes[id] !== target || rows.none { it.id == id && it.isEnabled != target.isEnabled }
+                    changes[id] !== target || rows.orEmpty().none { it.id == id && it.isEnabled != target.isEnabled }
                 }.first { it }
             }
             if (pending.value[id] === target) {
