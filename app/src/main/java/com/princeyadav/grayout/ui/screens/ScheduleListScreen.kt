@@ -213,7 +213,10 @@ private fun TodayCard(today: TodayState, is24Hour: Boolean, isPermissionGranted:
     }
 
     GrayoutCard(
-        modifier = Modifier.clearAndSetSemantics { contentDescription = "Today. $sentence" },
+        modifier = Modifier.clearAndSetSemantics {
+            contentDescription = "Today. $sentence"
+            heading()
+        },
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(dimens.cardPad)) {
             SectionLabel("Today")
