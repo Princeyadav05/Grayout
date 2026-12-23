@@ -325,6 +325,9 @@ fun ExclusionListScreen(
                             .fillMaxWidth()
                             .padding(horizontal = dimens.cardPad, vertical = dimens.cardPad),
                     )
+                    if (selectedCategory != null) {
+                        CategoryHint(Modifier.fillMaxWidth(), TextAlign.Center)
+                    }
                 }
             } else if (selectedCategory != null) {
                 item(key = "header_category") {
@@ -345,15 +348,7 @@ fun ExclusionListScreen(
 
                 appRows("cat_", state.visibleApps, icons, onToggle, paused = !isUsageAccessGranted)
 
-                item(key = "category_hint") {
-                    // Search is ANDed with the chip, so an untagged app is only reachable from All.
-                    Text(
-                        text = "Missing an app? Find it under All.",
-                        style = typography.bodyRegular,
-                        color = colors.textMuted,
-                        modifier = Modifier.padding(top = dimens.tightGap),
-                    )
-                }
+                item(key = "category_hint") { CategoryHint(Modifier.padding(top = dimens.tightGap)) }
             } else {
                 if (state.excludedApps.isNotEmpty()) {
                     item(key = "header_excluded") {
@@ -390,6 +385,18 @@ fun ExclusionListScreen(
  * [keyPrefix] differs per section on purpose. With one key per package, toggling the topmost
  * visible row would make the list scroll away to follow that row into its new section.
  */
+/** Search is ANDed with the chip, so an untagged app is only reachable from All. */
+@Composable
+private fun CategoryHint(modifier: Modifier = Modifier, textAlign: TextAlign = TextAlign.Start) {
+    Text(
+        text = "Missing an app? Find it under All.",
+        style = GrayoutTheme.typography.bodyRegular,
+        color = GrayoutTheme.colors.textMuted,
+        textAlign = textAlign,
+        modifier = modifier,
+    )
+}
+
 private fun LazyListScope.appRows(
     keyPrefix: String,
     apps: List<AppInfo>,
