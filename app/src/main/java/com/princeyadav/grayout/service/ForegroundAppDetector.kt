@@ -28,7 +28,10 @@ internal fun foregroundPollDelayMs(
 ): Long = when {
     sinceSignalMs < 1_000 -> 100
     sinceChangeMs < 2_000 || (onLauncher && sinceChangeMs < 8_000) -> 250
-    onLauncher || inColor -> 600
+    // Leaving a kept app must bring gray back soon, and newer Android versions deliver the
+    // Home signal late. The screen is on here, so 240 short queries a minute are cheap.
+    inColor -> 250
+    onLauncher -> 600
     else -> POLL_INTERVAL_MS
 }
 

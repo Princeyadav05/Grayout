@@ -72,11 +72,11 @@ class ForegroundAppDetectorTest {
     fun `fast polling is bounded even on Home and steady apps never wait over a second`() {
         assertEquals(250L, foregroundPollDelayMs(1_999, onLauncher = false, inColor = false))
         assertEquals(1_000L, foregroundPollDelayMs(2_000, onLauncher = false, inColor = false))
-        assertEquals(600L, foregroundPollDelayMs(2_000, onLauncher = false, inColor = true))
+        assertEquals(250L, foregroundPollDelayMs(2_000, onLauncher = false, inColor = true))
         assertEquals(250L, foregroundPollDelayMs(7_999, onLauncher = true, inColor = false))
         assertEquals(600L, foregroundPollDelayMs(8_000, onLauncher = true, inColor = false))
         assertEquals(100L, foregroundPollDelayMs(5_000, onLauncher = false, inColor = true, sinceSignalMs = 999))
-        assertEquals(600L, foregroundPollDelayMs(5_000, onLauncher = false, inColor = true, sinceSignalMs = 1_000))
+        assertEquals(250L, foregroundPollDelayMs(5_000, onLauncher = false, inColor = true, sinceSignalMs = 1_000))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -137,11 +137,11 @@ class ForegroundAppDetectorTest {
         assertEquals(250L, detector.tickOnce())
         now = 8_000
         assertEquals(600L, detector.tickOnce())
-        provider.foregroundPackage = "color"
+        provider.foregroundPackage = "other"
         assertEquals(250L, detector.tickOnce())
         now = 10_000
         provider.foregroundPackage = null
-        assertEquals(600L, detector.tickOnce())
+        assertEquals(1_000L, detector.tickOnce())
         assertEquals(1, resolutions)
         detector.stop(rememberPackage = true)
         assertEquals(250L, detector.tickOnce())
