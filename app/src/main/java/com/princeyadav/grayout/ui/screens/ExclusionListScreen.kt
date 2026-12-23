@@ -608,7 +608,7 @@ private fun AppRow(
                 contentDescription = "Keep ${app.appName} in color"
                 stateDescription = (if (app.isExcluded) "On" else "Off") + if (paused) ", paused" else ""
             }
-            .padding(vertical = dimens.cardGap),
+            .padding(vertical = dimens.microGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AppIcon(app, icons)
@@ -660,7 +660,7 @@ private fun LoadingRow() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = dimens.cardGap)
+            .padding(vertical = dimens.microGap)
             .height(dimens.minTouch),
         verticalAlignment = Alignment.CenterVertically,
     ) {
