@@ -107,8 +107,8 @@ class ScheduleAlarmManager(
             if (reconciliationState.read() != null) scheduleReconciliationRetry()
             // Clock, zone and update changes can move coverage without any grayscale write.
             val restore = EnforcementPrefs(prefs)
-            // A running break names the next boundary, so it must hear about them too.
-            if ((restore.getInterval() > 0 && restore.isOnlyDuringSchedules()) || context.isOnColorBreak()) {
+            // Every countdown names a schedule start that comes first, so it must hear about them too.
+            if (restore.getInterval() > 0 || context.isOnColorBreak()) {
                 context.startForegroundServiceSafely(Intent(context, GrayoutService::class.java))
             }
         }
@@ -188,7 +188,7 @@ class ScheduleAlarmManager(
         keepManualChoice: Boolean,
         owesRetry: Boolean,
     ) {
-        val isCurrentlyInSchedule = synchronized(GrayscaleStateLock) {
+        synchronized(GrayscaleStateLock) {
             // Recheck after acquiring the transition lock. A boundary may have
             // passed while an in-flight detector write held it.
             val reading = currentClock()
@@ -231,17 +231,14 @@ class ScheduleAlarmManager(
                     (registered != null && registered.zoneId != zone.id)
             } while (needsRearm)
             if (activeAtWrite && synchronizes(applyTime, zone)) applyWithRecovery(true, enabledSchedules, staged)
-            activeAtWrite
         }
 
         if (reconciliationState.read() != null) scheduleReconciliationRetry()
 
         val restore = EnforcementPrefs(prefs)
         // Schedule-only restore must re-check a pending countdown whenever coverage may have changed,
-        // and a running break names the next boundary.
-        if ((restore.getInterval() > 0 && (isCurrentlyInSchedule || restore.isOnlyDuringSchedules())) ||
-            context.isOnColorBreak()
-        ) {
+        // and every countdown names a schedule start that comes first.
+        if (restore.getInterval() > 0 || context.isOnColorBreak()) {
             context.startForegroundServiceSafely(Intent(context, GrayoutService::class.java))
         }
     }
