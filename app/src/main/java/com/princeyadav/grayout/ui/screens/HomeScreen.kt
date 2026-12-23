@@ -43,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
@@ -90,7 +91,10 @@ internal fun HomeScreen(
     onNavigateToExclusions: () -> Unit,
     onNavigateToSchedules: () -> Unit,
     scheduleLine: HomeScheduleLine?,
+    /** Null until the schedules are loaded. */
     today: TodayState?,
+    /** Stands in for [today] until then, for its size only: it knows the windows but not the names or colors. */
+    coveredToday: TodayState,
     excludedAppIcons: List<Bitmap>,
     excludedOverflowCount: Int,
     isPermissionGranted: Boolean,
@@ -123,6 +127,7 @@ internal fun HomeScreen(
                 isGrayscaleOn = isGrayscaleOn,
                 scheduleLine = scheduleLine,
                 today = today,
+                coveredToday = coveredToday,
                 toggleFailedTarget = toggleFailedTarget,
                 onToggle = onToggle,
                 onRetryToggle = onRetryToggle,
@@ -226,6 +231,7 @@ private fun StatusCard(
     isGrayscaleOn: Boolean,
     scheduleLine: HomeScheduleLine?,
     today: TodayState?,
+    coveredToday: TodayState,
     toggleFailedTarget: Boolean?,
     onToggle: () -> Unit,
     onRetryToggle: () -> Unit,
@@ -271,7 +277,7 @@ private fun StatusCard(
                 modifier = Modifier.padding(vertical = dimens.cardGap),
             )
 
-            ScheduleRow(line = scheduleLine, today = today, onClick = onScheduleClick)
+            ScheduleRow(line = scheduleLine, today = today, coveredToday = coveredToday, onClick = onScheduleClick)
         }
     }
 }
@@ -279,9 +285,10 @@ private fun StatusCard(
 /**
  * Opens Schedules. One line per running schedule, each with its own color dot and end, so overlapping
  * schedules stay apart; the chevron always shows. Under it, today's strip when a schedule runs today.
+ * Until [today] is loaded, the lines and the strip are blank but take their space, so nothing jumps.
  */
 @Composable
-private fun ScheduleRow(line: HomeScheduleLine?, today: TodayState?, onClick: () -> Unit) {
+private fun ScheduleRow(line: HomeScheduleLine?, today: TodayState?, coveredToday: TodayState, onClick: () -> Unit) {
     val colors = GrayoutTheme.colors
     val typography = GrayoutTheme.typography
     val dimens = GrayoutTheme.dimens
@@ -315,6 +322,11 @@ private fun ScheduleRow(line: HomeScheduleLine?, today: TodayState?, onClick: ()
             Chevron()
         }
         when {
+            today == null -> Text(
+                text = "",
+                style = typography.bodyMedium,
+                minLines = coveredToday.active.size.coerceAtLeast(1),
+            )
             running.isNotEmpty() -> running.forEach { schedule ->
                 RunningScheduleLine(schedule.name, schedule.end, schedule.colorIndex, typography.bodyMedium)
             }
@@ -328,12 +340,13 @@ private fun ScheduleRow(line: HomeScheduleLine?, today: TodayState?, onClick: ()
             else -> Text(text = "No upcoming schedules", style = typography.bodyMedium, color = colors.text)
         }
         // Only when a schedule runs today; the strip shows windows, so no sentence repeats them.
-        if (today != null && today.segments.isNotEmpty()) {
+        val strip = today ?: coveredToday
+        if (strip.segments.isNotEmpty()) {
             Spacer(modifier = Modifier.height(dimens.cardGap))
             TodayStrip(
-                today = today,
+                today = strip,
                 is24Hour = rememberIs24HourFormat(),
-                modifier = Modifier.clearAndSetSemantics {},
+                modifier = Modifier.alpha(if (today == null) 0f else 1f).clearAndSetSemantics {},
             )
         }
     }

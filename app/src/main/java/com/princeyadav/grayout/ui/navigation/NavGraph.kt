@@ -38,6 +38,7 @@ import com.princeyadav.grayout.data.GrayoutDatabase
 import com.princeyadav.grayout.data.ScheduleRepository
 import com.princeyadav.grayout.data.loadInstalledApps
 import com.princeyadav.grayout.scheduling.ScheduleAlarmManager
+import com.princeyadav.grayout.scheduling.coveredToday
 import com.princeyadav.grayout.scheduling.needsExactAlarmAccess
 import com.princeyadav.grayout.service.EnforcementPrefs
 import com.princeyadav.grayout.service.ExclusionPrefs
@@ -166,6 +167,7 @@ fun GrayoutNavGraph(
             val scheduleRepository = remember { ScheduleRepository(db.scheduleDao()) }
             val scheduleLine by homeViewModel.scheduleLine.collectAsStateWithLifecycle()
             val homeToday by homeViewModel.today.collectAsStateWithLifecycle()
+            val coveredToday = remember { context.coveredToday() }
             val excludedAppIcons by homeViewModel.excludedAppIcons.collectAsStateWithLifecycle()
             val excludedOverflowCount by homeViewModel.excludedOverflowCount.collectAsStateWithLifecycle()
 
@@ -217,6 +219,7 @@ fun GrayoutNavGraph(
                 },
                 scheduleLine = scheduleLine,
                 today = homeToday,
+                coveredToday = coveredToday,
                 excludedAppIcons = excludedAppIcons,
                 excludedOverflowCount = excludedOverflowCount,
                 isPermissionGranted = isPermissionGrantedHome,
