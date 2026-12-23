@@ -101,7 +101,8 @@ class GrayoutService : Service() {
 
     private fun handleGrayscaleChange(pass: ObserverPass) {
         val wantsRestore = !pass.excludedAppActive && !pass.grayscaleOn
-        val target = pass.atElapsedMs + pass.interval * 60_000L
+        val saved = enforcementAlarmState().deadline(bootCount(), pass.interval)
+        val target = observerRestoreTarget(saved, pass.atElapsedMs, pass.interval)
         if (wantsRestore && autoRestoreAllowedAt(restoreWallMillis(target))) {
             // Replaces any earlier countdown in one durable step, so no cancel first.
             countdownTargetElapsedMs = target
@@ -556,6 +557,14 @@ internal fun isRepeatObserverPass(last: ObserverPass?, current: ObserverPass): B
         current == last.copy(atElapsedMs = current.atElapsedMs)
 
 private const val OBSERVER_REPEAT_MS = 1_000L
+
+/**
+ * When a restore should land after the observer saw grayscale off. A [savedDeadline] that is
+ * already due is a retry of a failed enable. That enable may have changed the mode, which
+ * calls the observer too, so the retry must not be pushed back by a whole interval.
+ */
+internal fun observerRestoreTarget(savedDeadline: Long?, nowElapsedMs: Long, intervalMinutes: Int): Long =
+    savedDeadline?.takeIf { it <= nowElapsedMs } ?: (nowElapsedMs + intervalMinutes * 60_000L)
 
 /**
  * Whether a closing excluded app should re-apply grayscale immediately.

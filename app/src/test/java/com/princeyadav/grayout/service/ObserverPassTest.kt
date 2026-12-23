@@ -1,5 +1,6 @@
 package com.princeyadav.grayout.service
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,6 +30,13 @@ class ObserverPassTest {
         // The countdown was cancelled or replaced since: arm it again.
         assertFalse(isRepeatObserverPass(handled, next.copy(alarmGeneration = null)))
         assertFalse(isRepeatObserverPass(handled, next.copy(alarmGeneration = "b")))
+    }
+
+    @Test
+    fun `a due retry is kept while any other change starts a full countdown`() {
+        assertEquals(10_000L, observerRestoreTarget(savedDeadline = 10_000L, nowElapsedMs = 10_020L, intervalMinutes = 5))
+        assertEquals(310_020L, observerRestoreTarget(savedDeadline = null, nowElapsedMs = 10_020L, intervalMinutes = 5))
+        assertEquals(310_020L, observerRestoreTarget(savedDeadline = 60_000L, nowElapsedMs = 10_020L, intervalMinutes = 5))
     }
 
     @Test
