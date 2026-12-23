@@ -373,6 +373,17 @@ class ColorBreakTest {
         assertEquals(ColorEnd(900, grayReturns = false, breakEndMillis = 900), endWith(900, isStart = false, interval = 5, onlyDuring = true))
     }
 
+    @Test
+    fun `another schedule that starts before the restore countdown ends brings gray back first`() {
+        val local = LocalDateTime.parse("2026-04-13T09:00")
+        val end = ArmedScheduleAlarm("g", 1, 0, 900, false, local, local.plusHours(1), "UTC")
+        val nextStart = 900 + 5 * MINUTE
+        assertEquals(
+            ColorEnd(nextStart, grayReturns = true, breakEndMillis = 900),
+            colorBreakEnd(1_000, 800, end, interval = 30, onlyDuringSchedules = false) { it >= nextStart },
+        )
+    }
+
     private companion object {
         const val BOOT = 7
         const val MINUTE = 60_000L

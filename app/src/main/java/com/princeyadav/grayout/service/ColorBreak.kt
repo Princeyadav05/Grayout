@@ -115,7 +115,11 @@ internal fun colorBreakEnd(
             ColorEnd(boundaryMillis, grayReturns = true, breakEndMillis = boundaryMillis)
         interval <= 0 || onlyDuringSchedules ->
             ColorEnd(boundaryMillis, grayReturns = false, breakEndMillis = boundaryMillis)
-        else -> ColorEnd(boundaryMillis + interval * 60_000L, grayReturns = true, breakEndMillis = boundaryMillis)
+        else -> {
+            // Another schedule can start before automatic restore is due.
+            val minutes = (1..interval).firstOrNull { inWindowAt(boundaryMillis + it * 60_000L) } ?: interval
+            ColorEnd(boundaryMillis + minutes * 60_000L, grayReturns = true, breakEndMillis = boundaryMillis)
+        }
     }
 }
 
@@ -135,6 +139,8 @@ internal fun Context.colorEndOf(elapsedDeadline: Long): ColorEnd {
 internal fun endColorBreakForSchedule(context: Context) {
     if (!context.isOnColorBreak()) return
     cancelEnforcementCountdown(context)
+    // Android can refuse the service start below, so automatic restore must not depend on it.
+    restoreEnforcementAlarm(context)
     context.startForegroundServiceSafely(Intent(context, GrayoutService::class.java))
 }
 
