@@ -393,7 +393,7 @@ fun GrayoutNavGraph(
                 ScheduleRepository(GrayoutDatabase.getInstance(context).scheduleDao())
                     .getAllSchedules()
                     .map { schedules -> schedules.any { it.isEnabled } }
-            }.collectAsStateWithLifecycle(initialValue = false)
+            }.collectAsStateWithLifecycle(initialValue = null)
 
             LaunchedEffect(lifecycleOwner) {
                 lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {

@@ -38,6 +38,14 @@ class AboutStatusTest {
     }
 
     @Test
+    fun `schedules not loaded yet claims nothing about the background`() {
+        assertEquals(
+            "Grayscale is on.",
+            aboutStatusLine(isGrayscaleOn = true, isServiceRunning = false, isServiceExpected = false, isAnyScheduleEnabled = null),
+        )
+    }
+
+    @Test
     fun `every line stays short`() {
         val flags = listOf(true, false)
         for (on in flags) for (running in flags) for (expected in flags) for (schedules in flags) {
