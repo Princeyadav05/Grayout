@@ -60,7 +60,7 @@ class ScheduleViewModel(
     private val _today = MutableStateFlow<TodayState?>(null)
     internal val today: StateFlow<TodayState?> = _today.asStateFlow()
 
-    /** Collect only while the screen is resumed; cancellation stops the boundary timer. */
+    /** Collect only while the screen is visible; cancellation stops the boundary timer. */
     suspend fun observeFiringState(timeChanges: Flow<Unit> = emptyFlow()) {
         combine(stored.filterNotNull(), timeChanges.onStart { emit(Unit) }) { currentSchedules, _ ->
             currentSchedules

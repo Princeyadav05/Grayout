@@ -270,7 +270,8 @@ fun GrayoutNavGraph(
 
             val lifecycleOwner = LocalLifecycleOwner.current
             LaunchedEffect(lifecycleOwner) {
-                lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                // Not RESUMED: that comes after the screen fade, and the late Today card moved the rows.
+                lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     viewModel.observeFiringState(context.applicationContext.systemTimeChanges())
                 }
             }
