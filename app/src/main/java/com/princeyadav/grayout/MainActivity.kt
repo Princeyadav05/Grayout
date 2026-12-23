@@ -108,6 +108,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var backgroundWorkStarted = false
+
     private var isBatteryUnrestricted by mutableStateOf(false)
 
     private fun refreshSystemChecks() {
@@ -125,7 +127,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             // The service and alarm recovery share the main thread and disk with the first
-            // frame, so they start right after it is drawn.
+            // frame, so they start right after it is drawn. No frame comes when the launch
+            // stops first (screen off, another app on top); onStop starts them then.
             LaunchedEffect(Unit) {
                 withFrameNanos {}
                 startBackgroundWork()
@@ -178,6 +181,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startBackgroundWork() {
+        if (backgroundWorkStarted) return
+        backgroundWorkStarted = true
         // With restore off and no app kept in color, the service would only start to stop itself.
         if (shouldServiceRun(enforcementPrefs.getInterval(), exclusionPrefs.getExcludedCount())) {
             // Notifications are asked for in context (first time automatic restore is turned on), not here.
@@ -207,6 +212,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        startBackgroundWork()
         contentResolver.unregisterContentObserver(grayscaleObserver)
     }
 
