@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -165,6 +166,7 @@ fun ScheduleEditorScreen(
                 text = if (isEditMode) "Edit schedule" else "New schedule",
                 style = typography.headingSmall,
                 color = colors.text,
+                modifier = Modifier.semantics { heading() },
             )
         }
 

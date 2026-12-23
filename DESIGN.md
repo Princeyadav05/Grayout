@@ -151,6 +151,7 @@ No spring physics, no bounce, no custom easings. If you need a duration, pick `S
 
 ### Section label
 - `SectionLabel(text)` in `ui/components/SectionLabel.kt` is the only section label. It uppercases its text and uses `typography.labelSmall` in opaque `accent` (7.7:1 on `surface`, 8.4:1 on `bg`). No alpha.
+- Section labels and screen titles are headings for TalkBack (`heading()`).
 - Used on every screen: Home (`STATUS`, `AUTOMATIC RESTORE`, `KEPT IN COLOR`, `SETUP`), Settings (`PERMISSIONS`, `ABOUT`), the editor (`NAME`, `TIME RANGE`, `REPEAT ON`), Schedules (`TODAY`) and the Kept in color list headers (`KEPT IN COLOR · 3`, `ALL APPS · 19`).
 - Sub-labels inside a section stay `textMuted`: the editor's `START` / `END` in `labelSmall`, the Home "Schedule" / "Active schedule(s)" caption in `caption`.
 

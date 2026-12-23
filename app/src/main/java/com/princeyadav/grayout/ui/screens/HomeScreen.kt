@@ -52,6 +52,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -191,6 +192,7 @@ private fun AppHeader() {
             text = "Grayout",
             style = typography.headingSmall,
             color = colors.text,
+            modifier = Modifier.semantics { heading() },
         )
     }
 }
