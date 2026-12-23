@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.SystemClock
 import com.princeyadav.grayout.scheduling.ArmedScheduleAlarm
 import com.princeyadav.grayout.scheduling.ScheduleAlarmState
+import com.princeyadav.grayout.scheduling.hasScheduleCoverage
 import com.princeyadav.grayout.scheduling.inScheduleWindowAt
 import com.princeyadav.grayout.scheduling.startForegroundServiceSafely
 
@@ -116,17 +117,23 @@ internal fun colorBreakEnd(
         interval <= 0 || onlyDuringSchedules ->
             ColorEnd(boundaryMillis, grayReturns = false, breakEndMillis = boundaryMillis)
         else -> {
-            // Another schedule can start before automatic restore is due.
-            val minutes = (1..interval).firstOrNull { inWindowAt(boundaryMillis + it * 60_000L) } ?: interval
-            ColorEnd(boundaryMillis + minutes * 60_000L, grayReturns = true, breakEndMillis = boundaryMillis)
+            val restore = boundaryMillis + interval * 60_000L
+            ColorEnd(startBefore(boundaryMillis, restore, inWindowAt) ?: restore, grayReturns = true, breakEndMillis = boundaryMillis)
         }
     }
 }
 
-/** Only a break can be cut short like this. A normal countdown keeps its own time. */
+/** The first schedule start in between, to the minute. Gray comes on there, whatever the countdown says. */
+internal fun startBefore(fromMillis: Long, untilMillis: Long, inWindowAt: (Long) -> Boolean): Long? =
+    (fromMillis + 60_000L..<untilMillis step 60_000L).firstOrNull { inWindowAt(it) && !inWindowAt(it - 60_000L) }
+
+/** A schedule start brings gray back before a normal countdown does. [colorBreakEnd] covers a break. */
 internal fun Context.colorEndOf(elapsedDeadline: Long): ColorEnd {
     val targetWall = restoreWallMillis(elapsedDeadline)
-    if (!isOnColorBreak()) return ColorEnd(targetWall, grayReturns = true, elapsedDeadline = elapsedDeadline)
+    if (!isOnColorBreak()) {
+        val start = if (hasScheduleCoverage()) startBefore(System.currentTimeMillis(), targetWall, ::inScheduleWindowAt) else null
+        return ColorEnd(start ?: targetWall, grayReturns = true, elapsedDeadline = elapsedDeadline.takeIf { start == null })
+    }
     val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
     val restore = EnforcementPrefs(prefs)
     return colorBreakEnd(

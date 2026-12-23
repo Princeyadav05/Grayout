@@ -384,6 +384,18 @@ class ColorBreakTest {
         )
     }
 
+    @Test
+    fun `only a schedule start before the restore moves the promised time`() {
+        val start = 5 * MINUTE
+        fun starts(until: Long, covered: (Long) -> Boolean) = startBefore(0, until, covered)
+        assertEquals(start, starts(30 * MINUTE) { it >= start })
+        assertEquals(null, starts(5 * MINUTE) { it >= start })
+        // Color inside a running schedule: that schedule has already started.
+        assertEquals(null, starts(30 * MINUTE) { true })
+        assertEquals(10 * MINUTE, starts(30 * MINUTE) { it < start || it >= 10 * MINUTE })
+        assertEquals(null, starts(MINUTE) { it >= start })
+    }
+
     private companion object {
         const val BOOT = 7
         const val MINUTE = 60_000L
