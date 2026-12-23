@@ -167,12 +167,13 @@ class BulkExclusion(packages: Set<String>) {
 internal fun effectiveCategory(apps: List<AppInfo>, selected: AppCategory?): AppCategory? =
     selected?.takeIf { category -> apps.any { category in it.categories } }
 
-/** Apps matching the search [query] and, when set, [category]. */
-internal fun visibleApps(apps: List<AppInfo>, query: String, category: AppCategory?): List<AppInfo> =
-    apps.filter { app ->
-        (query.isBlank() || app.appName.contains(query, ignoreCase = true)) &&
-            (category == null || category in app.categories)
+/** Apps matching the search [query] and, when set, [category]. Keyboards add a space after a suggestion, so trim. */
+internal fun visibleApps(apps: List<AppInfo>, query: String, category: AppCategory?): List<AppInfo> {
+    val text = query.trim()
+    return apps.filter { app ->
+        app.appName.contains(text, ignoreCase = true) && (category == null || category in app.categories)
     }
+}
 
 class ExclusionViewModelFactory(
     private val exclusionPrefs: ExclusionPrefs,
