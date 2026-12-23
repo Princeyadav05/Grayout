@@ -323,7 +323,9 @@ class ForegroundAppDetector(
                 applySample(covering, isExcluded)
             }
             coveringApp = covering
-            return foregroundPollDelayMs(now - changedAt, onLauncher = false, inColor = isExcluded)
+            // This query can read a day of history, so an app that stays open here is checked less often.
+            return if (isExcluded && now - changedAt >= 2_000) 600
+            else foregroundPollDelayMs(now - changedAt, onLauncher = false, inColor = isExcluded)
         }
     }
 
