@@ -79,16 +79,27 @@ internal fun endOfColorBreak(
 
 internal fun Context.isOnColorBreak(): Boolean = enforcementAlarmState().breakDeadline(bootCount()) != null
 
-/** What to tell the user about the running countdown: gray comes back at [wallMillis], or color stays on after it. */
-data class ColorEnd(val wallMillis: Long, val grayReturns: Boolean)
+/**
+ * Gray returns at [wallMillis], or color stays on after it. Only a break has [breakEndMillis].
+ * It can end before gray returns if a schedule ends and starts a normal restore countdown.
+ * [elapsedDeadline] lets Home refresh a relative time after a clock change. A schedule uses
+ * its own fixed wall time instead.
+ */
+data class ColorEnd(
+    val wallMillis: Long,
+    val grayReturns: Boolean,
+    val breakEndMillis: Long? = null,
+    val elapsedDeadline: Long? = null,
+)
 
 /**
  * A schedule boundary up to [restoreWallMillis] decides the screen before the countdown does. Gray comes
  * on at a start, and at an end that another schedule still covers. Any other end cancels a break. Then
  * automatic restore starts its own countdown, unless it is off or only works during schedules.
  */
-internal fun colorEnd(
+internal fun colorBreakEnd(
     restoreWallMillis: Long,
+    elapsedDeadline: Long,
     boundary: ArmedScheduleAlarm?,
     interval: Int,
     onlyDuringSchedules: Boolean,
@@ -96,19 +107,26 @@ internal fun colorEnd(
 ): ColorEnd {
     val boundaryMillis = boundary?.triggerMillis?.takeIf { it <= restoreWallMillis }
     return when {
-        boundaryMillis == null -> ColorEnd(restoreWallMillis, grayReturns = true)
-        boundary.isStart || inWindowAt(boundaryMillis) -> ColorEnd(boundaryMillis, grayReturns = true)
-        interval <= 0 || onlyDuringSchedules -> ColorEnd(boundaryMillis, grayReturns = false)
-        else -> ColorEnd(boundaryMillis + interval * 60_000L, grayReturns = true)
+        boundaryMillis == null -> ColorEnd(
+            restoreWallMillis, grayReturns = true,
+            breakEndMillis = restoreWallMillis, elapsedDeadline = elapsedDeadline,
+        )
+        boundary.isStart || inWindowAt(boundaryMillis) ->
+            ColorEnd(boundaryMillis, grayReturns = true, breakEndMillis = boundaryMillis)
+        interval <= 0 || onlyDuringSchedules ->
+            ColorEnd(boundaryMillis, grayReturns = false, breakEndMillis = boundaryMillis)
+        else -> ColorEnd(boundaryMillis + interval * 60_000L, grayReturns = true, breakEndMillis = boundaryMillis)
     }
 }
 
-/** Only a break can be cut short like this; a normal countdown keeps its own time. */
-internal fun Context.colorEndOf(restoreWallMillis: Long): ColorEnd {
+/** Only a break can be cut short like this. A normal countdown keeps its own time. */
+internal fun Context.colorEndOf(elapsedDeadline: Long): ColorEnd {
+    val targetWall = restoreWallMillis(elapsedDeadline)
+    if (!isOnColorBreak()) return ColorEnd(targetWall, grayReturns = true, elapsedDeadline = elapsedDeadline)
     val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
     val restore = EnforcementPrefs(prefs)
-    return colorEnd(
-        restoreWallMillis, ScheduleAlarmState(prefs).read().takeIf { isOnColorBreak() },
+    return colorBreakEnd(
+        targetWall, elapsedDeadline, ScheduleAlarmState(prefs).read(),
         restore.getInterval(), restore.isOnlyDuringSchedules(), ::inScheduleWindowAt,
     )
 }

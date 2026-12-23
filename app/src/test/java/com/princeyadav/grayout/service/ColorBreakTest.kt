@@ -338,37 +338,39 @@ class ColorBreakTest {
         assertEquals("Automatic restore every 5 min", idleNotificationText(interval = 5, onBreak = true))
     }
 
+    private val fullBreak = ColorEnd(1_000, grayReturns = true, breakEndMillis = 1_000, elapsedDeadline = 800)
+
     /** A countdown due at 1000, with the next schedule boundary at [at]. */
     private fun endWith(at: Long, isStart: Boolean, interval: Int = 0, covered: Boolean = false, onlyDuring: Boolean = false): ColorEnd {
         val local = LocalDateTime.parse("2026-04-13T09:00")
         val boundary = ArmedScheduleAlarm(
             "g", 1, if (isStart) at else 0, if (isStart) at + 1 else at, isStart, local, local.plusHours(1), "UTC",
         )
-        return colorEnd(1_000, boundary, interval, onlyDuring) { covered }
+        return colorBreakEnd(1_000, 800, boundary, interval, onlyDuring) { covered }
     }
 
     @Test
     fun `restore off - color stays on when the schedule ends before the break`() {
-        assertEquals(ColorEnd(900, grayReturns = false), endWith(900, isStart = false))
+        assertEquals(ColorEnd(900, grayReturns = false, breakEndMillis = 900), endWith(900, isStart = false))
         // At the same moment the schedule end wins, whichever alarm comes first.
-        assertEquals(ColorEnd(1_000, grayReturns = false), endWith(1_000, isStart = false))
-        assertEquals(ColorEnd(1_000, grayReturns = true), endWith(1_001, isStart = false))
-        assertEquals(ColorEnd(1_000, grayReturns = true), colorEnd(1_000, null, 0, false) { false })
+        assertEquals(ColorEnd(1_000, grayReturns = false, breakEndMillis = 1_000), endWith(1_000, isStart = false))
+        assertEquals(fullBreak, endWith(1_001, isStart = false))
+        assertEquals(fullBreak, colorBreakEnd(1_000, 800, null, 0, false) { false })
     }
 
     @Test
     fun `gray comes back at a schedule start before the break ends, and at an end into another schedule`() {
         for (interval in listOf(0, 5)) {
-            assertEquals(ColorEnd(900, grayReturns = true), endWith(900, isStart = true, interval))
-            assertEquals(ColorEnd(900, grayReturns = true), endWith(900, isStart = false, interval, covered = true))
-            assertEquals(ColorEnd(1_000, grayReturns = true), endWith(1_001, isStart = true, interval))
+            assertEquals(ColorEnd(900, grayReturns = true, breakEndMillis = 900), endWith(900, isStart = true, interval))
+            assertEquals(ColorEnd(900, grayReturns = true, breakEndMillis = 900), endWith(900, isStart = false, interval, covered = true))
+            assertEquals(fullBreak, endWith(1_001, isStart = true, interval))
         }
     }
 
     @Test
     fun `restore on - its own countdown starts at the schedule end, unless it needs a schedule`() {
-        assertEquals(ColorEnd(900 + 5 * MINUTE, grayReturns = true), endWith(900, isStart = false, interval = 5))
-        assertEquals(ColorEnd(900, grayReturns = false), endWith(900, isStart = false, interval = 5, onlyDuring = true))
+        assertEquals(ColorEnd(900 + 5 * MINUTE, grayReturns = true, breakEndMillis = 900), endWith(900, isStart = false, interval = 5))
+        assertEquals(ColorEnd(900, grayReturns = false, breakEndMillis = 900), endWith(900, isStart = false, interval = 5, onlyDuring = true))
     }
 
     private companion object {

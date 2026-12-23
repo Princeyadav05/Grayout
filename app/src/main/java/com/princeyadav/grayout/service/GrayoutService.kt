@@ -49,7 +49,7 @@ class GrayoutService : Service() {
     private var countdownTargetElapsedMs = 0L
         set(value) {
             field = value
-            _colorEnd.value = value.takeIf { it > 0L }?.let { colorEndOf(restoreWallMillis(it)) }
+            _colorEnd.value = value.takeIf { it > 0L }?.let { colorEndOf(it) }
         }
 
     // Read by the detector's background poll thread (isScreenOn), written on the main
@@ -444,8 +444,7 @@ class GrayoutService : Service() {
             .setOngoing(true)
 
         if (countdownTarget != null && countdownTarget > SystemClock.elapsedRealtime()) {
-            val targetWall = restoreWallMillis(countdownTarget)
-            val end = colorEndOf(targetWall)
+            val end = colorEndOf(countdownTarget)
             val endTime = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
                 .format(java.util.Date(end.wallMillis))
             if (end.grayReturns) {
@@ -460,8 +459,8 @@ class GrayoutService : Service() {
             }
             builder.addAction(0, "Turn on now", serviceAction(ACTION_RESTORE_NOW))
             // More minutes change nothing when a schedule ends the countdown first.
-            val scheduleDecides = !end.grayReturns || end.wallMillis != targetWall
-            if (!scheduleDecides && autoRestoreAllowedAt(targetWall + EXTEND_COLOR_MS)) {
+            val scheduleDecides = end.elapsedDeadline == null
+            if (!scheduleDecides && autoRestoreAllowedAt(end.wallMillis + EXTEND_COLOR_MS)) {
                 builder.addAction(0, "5 more min", serviceAction(ACTION_EXTEND_COLOR))
             }
         } else if (waiting) {

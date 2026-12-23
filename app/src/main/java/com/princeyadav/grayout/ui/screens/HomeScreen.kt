@@ -1,6 +1,7 @@
 package com.princeyadav.grayout.ui.screens
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +37,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.princeyadav.grayout.R
 import com.princeyadav.grayout.logic.TodayState
-import com.princeyadav.grayout.model.formatTime
 import com.princeyadav.grayout.service.ColorEnd
 import com.princeyadav.grayout.service.EnforcementPrefs
 import com.princeyadav.grayout.ui.components.Chevron
@@ -77,8 +78,10 @@ import com.princeyadav.grayout.ui.theme.BrandAccent
 import com.princeyadav.grayout.ui.rememberIs24HourFormat
 import com.princeyadav.grayout.ui.theme.GrayoutTheme
 import com.princeyadav.grayout.viewmodel.HomeActiveSchedule
+import com.princeyadav.grayout.viewmodel.HomeCountdownText
 import com.princeyadav.grayout.viewmodel.HomeScheduleLine
-import java.time.Instant
+import com.princeyadav.grayout.viewmodel.homeCountdownText
+import kotlinx.coroutines.delay
 import java.time.ZoneId
 
 @Composable
@@ -110,6 +113,9 @@ internal fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val dimens = GrayoutTheme.dimens
+    val countdown = if (isPermissionGranted && !isGrayscaleOn && colorEnd != null) {
+        restoreTimeText(colorEnd)
+    } else null
 
     Column(
         modifier = modifier
@@ -124,6 +130,7 @@ internal fun HomeScreen(
         if (isPermissionGranted) {
             StatusCard(
                 isGrayscaleOn = isGrayscaleOn,
+                breakLine = countdown?.breakLine,
                 scheduleLine = scheduleLine,
                 today = today,
                 toggleFailedTarget = toggleFailedTarget,
@@ -140,7 +147,7 @@ internal fun HomeScreen(
 
         RestoreCard(
             enforcementInterval = enforcementInterval,
-            colorEnd = colorEnd.takeIf { !isGrayscaleOn },
+            restoreLine = countdown?.restoreLine,
             onIntervalChange = onEnforcementIntervalChange,
             onlyDuringSchedules = onlyDuringSchedules,
             onOnlyDuringSchedulesChange = onOnlyDuringSchedulesChange,
@@ -228,6 +235,7 @@ private fun SetupCard(onShowSetup: () -> Unit) {
 @Composable
 private fun StatusCard(
     isGrayscaleOn: Boolean,
+    breakLine: String?,
     scheduleLine: HomeScheduleLine?,
     today: TodayState?,
     toggleFailedTarget: Boolean?,
@@ -263,6 +271,15 @@ private fun StatusCard(
                         onToggle()
                     },
                     contentDescription = "Grayscale",
+                )
+            }
+
+            if (breakLine != null) {
+                Text(
+                    text = breakLine,
+                    style = typography.bodyMedium,
+                    color = colors.text,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
 
@@ -461,8 +478,7 @@ private fun ToggleFailureRow(target: Boolean, onRetry: () -> Unit) {
 @Composable
 private fun RestoreCard(
     enforcementInterval: Int,
-    /** How the running countdown ends, or null when there is none. */
-    colorEnd: ColorEnd?,
+    restoreLine: String?,
     onIntervalChange: (Int) -> Unit,
     onlyDuringSchedules: Boolean,
     onOnlyDuringSchedulesChange: (Boolean) -> Unit,
@@ -494,12 +510,8 @@ private fun RestoreCard(
                         text = when {
                             // Before setup nothing can turn grayscale on yet, so no line may imply it already works.
                             !isPermissionGranted -> "Takes effect after setup."
-                            colorEnd?.grayReturns == false -> "Color stays on after ${restoreTimeText(colorEnd.wallMillis)}."
-                            // With restore off, only a color break counts down.
-                            colorEnd != null && enforcementInterval <= 0 ->
-                                "Color break until ${restoreTimeText(colorEnd.wallMillis)}."
-                            colorEnd != null -> "Comes back at ${restoreTimeText(colorEnd.wallMillis)}."
                             enforcementInterval <= 0 -> "Schedules still apply."
+                            restoreLine != null -> restoreLine
                             onlyDuringSchedules -> "Only during schedules."
                             else -> "Turns grayscale back on."
                         },
@@ -621,19 +633,27 @@ private fun NotificationPromptCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-/** Format the countdown again on resume so a new time zone shows up. */
+/** Re-read both clocks and the time zone on resume. Wake once if a break runs past its end. */
 @Composable
-private fun restoreTimeText(wallMillis: Long): String {
+private fun restoreTimeText(end: ColorEnd): HomeCountdownText {
     val is24Hour = rememberIs24HourFormat()
-    var resumes by remember { mutableIntStateOf(0) }
+    var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
-        resumes++
+        refresh++
         onPauseOrDispose {}
     }
-    return remember(wallMillis, is24Hour, resumes) {
-        val at = Instant.ofEpochMilli(wallMillis).atZone(ZoneId.systemDefault())
-        formatTime(at.hour, at.minute, is24Hour)
+    val text = remember(end, is24Hour, refresh) {
+        homeCountdownText(
+            end, SystemClock.elapsedRealtime(), System.currentTimeMillis(), ZoneId.systemDefault(), is24Hour,
+        )
     }
+    text.refreshAfterMillis?.let { remaining ->
+        LaunchedEffect(end, refresh) {
+            delay(remaining)
+            refresh++
+        }
+    }
+    return text
 }
 
 private fun intervalLabel(minutes: Int): String = if (minutes == 0) "Off" else "$minutes min"

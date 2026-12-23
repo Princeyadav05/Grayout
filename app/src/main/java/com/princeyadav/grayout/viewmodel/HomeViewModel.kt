@@ -16,6 +16,7 @@ import com.princeyadav.grayout.service.ColorEnd
 import com.princeyadav.grayout.service.EnforcementPrefs
 import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayscaleController
+import com.princeyadav.grayout.service.restoreWallMillis
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -34,6 +35,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
@@ -250,6 +253,39 @@ class HomeViewModel(
         }
     }
 
+}
+
+/** A countdown belongs to one Home card. Only a break needs to change its text when the alarm is late. */
+internal data class HomeCountdownText(
+    val breakLine: String? = null,
+    val restoreLine: String? = null,
+    val refreshAfterMillis: Long? = null,
+)
+
+internal fun homeCountdownText(
+    end: ColorEnd,
+    nowElapsed: Long,
+    nowWall: Long,
+    zone: ZoneId,
+    is24Hour: Boolean,
+): HomeCountdownText {
+    fun time(millis: Long): String {
+        val at = Instant.ofEpochMilli(millis).atZone(zone)
+        return formatTime(at.hour, at.minute, is24Hour)
+    }
+
+    val at = end.elapsedDeadline?.let { restoreWallMillis(it, nowElapsed, nowWall) } ?: end.wallMillis
+    val breakEnd = end.breakEndMillis ?: return HomeCountdownText(restoreLine = "Comes back at ${time(at)}.")
+    if (!end.grayReturns) {
+        return HomeCountdownText(breakLine = "Color break ends at ${time(breakEnd)}. Color stays on.")
+    }
+    if (at <= nowWall) return HomeCountdownText(breakLine = "Grayscale is coming back.")
+    val line = if (breakEnd < end.wallMillis) {
+        "Color break ends at ${time(breakEnd)}. Grayscale returns at ${time(at)}."
+    } else {
+        "Color break until ${time(at)}."
+    }
+    return HomeCountdownText(breakLine = line, refreshAfterMillis = at - nowWall)
 }
 
 /** One tap on Home. [breakMinutes] turns a switch to color into a break that ends by itself. */
