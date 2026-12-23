@@ -9,7 +9,9 @@ import android.util.Log
 import com.princeyadav.grayout.data.GrayoutDatabase
 import com.princeyadav.grayout.data.ScheduleRepository
 import com.princeyadav.grayout.service.EnforcementPrefs
+import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayoutService
+import com.princeyadav.grayout.service.shouldServiceRun
 import kotlinx.coroutines.launch
 
 class ScheduleReceiver : BroadcastReceiver() {
@@ -30,7 +32,8 @@ class ScheduleReceiver : BroadcastReceiver() {
                 val handledStart = alarmManager.handleAlarm(repository, generation, legacyIsStart)
                 if (handledStart != null) {
                     val prefs = context.getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
-                    if (shouldStartServiceForScheduleEvent(handledStart, EnforcementPrefs(prefs).getInterval())) {
+                    val interval = EnforcementPrefs(prefs).getInterval()
+                    if (shouldStartServiceForScheduleEvent(handledStart, interval, ExclusionPrefs(prefs).getExcludedCount())) {
                         context.startForegroundServiceSafely(Intent(context, GrayoutService::class.java))
                     }
                 }
@@ -41,11 +44,26 @@ class ScheduleReceiver : BroadcastReceiver() {
     }
 }
 
-/** A start only needs the service when enforcement is on; an end always reconciles it. */
+/**
+ * A start needs the service when enforcement is on or apps are kept in color, which the phone
+ * may have killed; an end always reconciles it.
+ */
 internal fun shouldStartServiceForScheduleEvent(
     isStart: Boolean,
     persistedInterval: Int,
-): Boolean = !isStart || persistedInterval > 0
+    excludedCount: Int = 0,
+): Boolean = !isStart || shouldServiceRun(persistedInterval, excludedCount)
+
+/**
+ * Starts [GrayoutService] when automatic restore is on or an app is kept in color. Some phones
+ * kill the service without restarting it, so a grayscale change made outside the app calls this.
+ */
+internal fun Context.startServiceIfNeeded() {
+    val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
+    if (shouldServiceRun(EnforcementPrefs(prefs).getInterval(), ExclusionPrefs(prefs).getExcludedCount())) {
+        startForegroundServiceSafely(Intent(this, GrayoutService::class.java))
+    }
+}
 
 /**
  * Starts the foreground service, swallowing only the background-start rejection

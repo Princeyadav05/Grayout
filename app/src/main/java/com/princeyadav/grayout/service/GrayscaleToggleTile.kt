@@ -9,6 +9,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.princeyadav.grayout.MainActivity
 import com.princeyadav.grayout.R
+import com.princeyadav.grayout.scheduling.startServiceIfNeeded
 
 class GrayscaleToggleTile : TileService() {
 
@@ -23,7 +24,12 @@ class GrayscaleToggleTile : TileService() {
         // returns, so closing the shade at once cannot drop the write or its correction.
         // Without WRITE_SECURE_SETTINGS, open the app (Home), whose attention badge
         // routes on to ADB setup.
-        if (!applyTileTap(GrayscaleManager(this)) { showTile(canWrite = true, isEnabled = it) }) launchSetup()
+        if (!applyTileTap(GrayscaleManager(this)) { showTile(canWrite = true, isEnabled = it) }) {
+            launchSetup()
+        } else if (!GrayoutService.isRunning.value) {
+            // Only the service arms automatic restore after a switch to color.
+            startServiceIfNeeded()
+        }
     }
 
     private fun updateTile() {
