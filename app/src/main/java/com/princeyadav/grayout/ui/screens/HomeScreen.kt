@@ -498,6 +498,7 @@ private fun RestoreCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = dimens.cardPadLarge)
                     .padding(bottom = dimens.sectionGap),
             ) {
