@@ -131,7 +131,9 @@ internal fun startBefore(fromMillis: Long, untilMillis: Long, inWindowAt: (Long)
 internal fun Context.colorEndOf(elapsedDeadline: Long): ColorEnd {
     val targetWall = restoreWallMillis(elapsedDeadline)
     if (!isOnColorBreak()) {
-        val start = if (hasScheduleCoverage()) startBefore(System.currentTimeMillis(), targetWall, ::inScheduleWindowAt) else null
+        // Schedules start on whole minutes, so look at whole minutes.
+        val thisMinute = System.currentTimeMillis() / 60_000L * 60_000L
+        val start = if (hasScheduleCoverage()) startBefore(thisMinute, targetWall, ::inScheduleWindowAt) else null
         return ColorEnd(start ?: targetWall, grayReturns = true, elapsedDeadline = elapsedDeadline.takeIf { start == null })
     }
     val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
