@@ -59,13 +59,14 @@ class HomeStateRefreshTest {
             composeRule.onNodeWithText("Grayscale off").assertIsDisplayed()
             scenario.moveToState(Lifecycle.State.CREATED)
 
-            enforcementPrefs.setInterval(15)
+            // Not 15: the color break row has a "15 min" button of its own.
+            enforcementPrefs.setInterval(10)
             writeGrayscale(true)
             scenario.moveToState(Lifecycle.State.RESUMED)
 
             composeRule.onNodeWithText("Grayscale on").assertIsDisplayed()
-            composeRule.onNodeWithText("15 min").assertIsDisplayed()
-            assertEquals(15, enforcementPrefs.getInterval())
+            composeRule.onNodeWithText("10 min").assertIsDisplayed()
+            assertEquals(10, enforcementPrefs.getInterval())
         }
     }
 
