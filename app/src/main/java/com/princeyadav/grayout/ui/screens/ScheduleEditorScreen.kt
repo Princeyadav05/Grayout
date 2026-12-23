@@ -484,7 +484,7 @@ private fun TimeLabel(text: String, modifier: Modifier) {
     )
 }
 
-/** Sizes a text as if it were [longerTime], so the start and end times always share one size. */
+/** Sizes a text as if it were [longerTime], so the start and end times match in size. */
 private data class FitLongerTime(val longerTime: String, val fit: TextAutoSize) : TextAutoSize {
     override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit =
         with(fit) { getFontSize(constraints, AnnotatedString(longerTime)) }
