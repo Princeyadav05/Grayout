@@ -381,10 +381,6 @@ fun ExclusionListScreen(
     }
 }
 
-/**
- * [keyPrefix] differs per section on purpose. With one key per package, toggling the topmost
- * visible row would make the list scroll away to follow that row into its new section.
- */
 /** Search is ANDed with the chip, so an untagged app is only reachable from All. */
 @Composable
 private fun CategoryHint(modifier: Modifier = Modifier, textAlign: TextAlign = TextAlign.Start) {
@@ -397,6 +393,10 @@ private fun CategoryHint(modifier: Modifier = Modifier, textAlign: TextAlign = T
     )
 }
 
+/**
+ * [keyPrefix] differs per section on purpose. With one key per package, toggling the topmost
+ * visible row would make the list scroll away to follow that row into its new section.
+ */
 private fun LazyListScope.appRows(
     keyPrefix: String,
     apps: List<AppInfo>,
