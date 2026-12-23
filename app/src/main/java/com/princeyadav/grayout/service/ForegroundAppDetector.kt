@@ -92,7 +92,7 @@ fun applyExclusionTransition(
     when (transition) {
         is ExclusionTransition.Enter -> {
             // Order matters: setExcludedAppActive(true) MUST precede setGrayscale(false).
-            // setGrayscale(false) fires GrayoutService's ContentObserver on the main
+            // setGrayscale(false) fires GrayoutService's ContentObserver on its own
             // thread, which reads isExcludedAppActive() to skip enforcement; the flag
             // must already be visible. SharedPreferences.apply() updates the in-memory
             // map synchronously, so the observer's callback sees it.
