@@ -109,6 +109,53 @@ class ColorBreakTest {
     }
 
     @Test
+    fun `observer after a partial enable keeps a due retry outside a break`() {
+        restore.setInterval(5)
+        grayscale.grayscaleEnabled = false
+        val retry = now - 20
+        alarm.save(retry, BOOT, 5)
+        assertEquals(retry, changeSeen())
+        assertNull(changeSeen(restoreAllowed = false))
+        alarm.save(now + MINUTE, BOOT, 5)
+        assertEquals(now + 5 * MINUTE, changeSeen())
+    }
+
+    @Test
+    fun `unrelated callbacks and a partial enable keep the exact break alarm with restore on or off`() {
+        for (interval in listOf(0, 5)) {
+            restore.setInterval(interval)
+            val end = now + 15 * MINUTE
+            assertTrue(takeBreak(15))
+            val original = generation
+            foreground(kept = true)
+            now += MINUTE
+            assertEquals(end, changeSeen(restoreAllowed = false))
+            foreground(kept = false)
+
+            // Let the mode write through but drop both attempts to set the enabled flag.
+            var settings = NEUTRAL_OFF_STATE
+            val success = writeDaltonizerState(
+                settings, GRAYSCALE_ON_STATE,
+                read = { if (it == DALTONIZER_MODE) settings.mode else settings.enabled },
+                write = { key, value -> if (key == DALTONIZER_MODE) settings = settings.copy(mode = value) },
+            )
+            assertFalse(success)
+            assertEquals(DaltonizerState(0, 0), settings)
+            grayscale.grayscaleEnabled = isGrayscaleOn(settings)
+            assertEquals(end, changeSeen())
+
+            // A callback after the deadline must still leave the original alarm due.
+            now = end + 20
+            val retry = requireNotNull(changeSeen(restoreAllowed = false))
+            assertEquals(end, retry)
+            assertEquals(original, alarm.save(retry, BOOT, interval))
+            assertEquals(end, alarm.breakDeadline(BOOT))
+            assertEquals(EnforcementTickResult.Applied, fireAlarm())
+            assertFalse(alarm.hasRecord())
+        }
+    }
+
+    @Test
     fun `only during schedules - a break still ends outside a schedule`() {
         restore.setInterval(5)
         restore.setOnlyDuringSchedules(true)

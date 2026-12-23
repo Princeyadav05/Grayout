@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
     private fun startBackgroundWork() {
         if (backgroundWorkStarted) return
         backgroundWorkStarted = true
-        // With restore off and no app kept in color, the service would only start to stop itself.
+        // A color break needs the service even with restore off and no app kept in color.
         if (shouldServiceRun()) {
             // Notifications are asked for in context (first time automatic restore is turned on), not here.
             startForegroundServiceSafely(Intent(this, GrayoutService::class.java))
