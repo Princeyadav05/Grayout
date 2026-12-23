@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.princeyadav.grayout.R
 import com.princeyadav.grayout.logic.TodayState
 import com.princeyadav.grayout.model.formatTime
@@ -581,11 +583,16 @@ private fun NotificationPromptCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-/** The countdown's end as a clock time. Read when the countdown changes, so a clock change mid-way is ignored. */
+/** The countdown's end as a clock time. Read again on resume, so a new clock or time zone shows up. */
 @Composable
 private fun restoreTimeText(restoreAtElapsed: Long): String {
     val is24Hour = rememberIs24HourFormat()
-    return remember(restoreAtElapsed, is24Hour) {
+    var resumes by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumes++
+        onPauseOrDispose {}
+    }
+    return remember(restoreAtElapsed, is24Hour, resumes) {
         val at = Instant.ofEpochMilli(restoreWallMillis(restoreAtElapsed)).atZone(ZoneId.systemDefault())
         formatTime(at.hour, at.minute, is24Hour)
     }
