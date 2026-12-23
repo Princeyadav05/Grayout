@@ -264,8 +264,9 @@ class GrayoutService : Service() {
                 countdownTargetElapsedMs = 0L
                 detector.stop()
                 startForeground(NOTIFICATION_ID, buildNotification(interval))
-                stopForeground(STOP_FOREGROUND_REMOVE)
                 // Not a bare stopSelf(): that would also drop a start still on its way, like a new break.
+                // Stay in the foreground until then: Android 12 can refuse to let that start come back
+                // to it. Stopping the service removes its notification.
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
