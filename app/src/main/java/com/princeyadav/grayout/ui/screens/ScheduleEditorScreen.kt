@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -65,12 +64,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.princeyadav.grayout.logic.endsNextDay
 import com.princeyadav.grayout.model.formatTime
@@ -413,7 +409,6 @@ private fun TimeCard(
 
             val start = formatTime(startHour, startMinute, is24Hour)
             val end = formatTime(endHour, endMinute, is24Hour)
-            val longerTime = if (start.length > end.length) start else end
             val overnight = endsNextDay(startHour, startMinute, endHour, endMinute)
 
             // Three rows sharing one grid: two equal weight(1f) columns around a minTouch-wide arrow
@@ -432,7 +427,6 @@ private fun TimeCard(
             ) {
                 TimeBox(
                     time = start,
-                    longerTime = longerTime,
                     description = "Start time, $start",
                     enabled = enabled,
                     onClick = onStartTimeClick,
@@ -447,7 +441,6 @@ private fun TimeCard(
                 )
                 TimeBox(
                     time = end,
-                    longerTime = longerTime,
                     description = if (overnight) "End time, $end, next day" else "End time, $end",
                     enabled = enabled,
                     onClick = onEndTimeClick,
@@ -484,12 +477,6 @@ private fun TimeLabel(text: String, modifier: Modifier) {
     )
 }
 
-/** Sizes a text as if it were [longerTime], so the start and end times match in size. */
-private data class FitLongerTime(val longerTime: String, val fit: TextAutoSize) : TextAutoSize {
-    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit =
-        with(fit) { getFontSize(constraints, AnnotatedString(longerTime)) }
-}
-
 /**
  * An outlined, tappable time. Fills its column, so the start and end boxes are always the same width.
  * The time stays on one line: `mono`, or smaller when a narrow phone or larger text leaves no room.
@@ -497,7 +484,6 @@ private data class FitLongerTime(val longerTime: String, val fit: TextAutoSize) 
 @Composable
 private fun TimeBox(
     time: String,
-    longerTime: String,
     description: String,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -513,10 +499,7 @@ private fun TimeBox(
         textAlign = TextAlign.Center,
         maxLines = 1,
         softWrap = false,
-        autoSize = FitLongerTime(
-            longerTime,
-            TextAutoSize.StepBased(minFontSize = typography.labelXSmall.fontSize, maxFontSize = typography.mono.fontSize),
-        ),
+        autoSize = TextAutoSize.StepBased(minFontSize = typography.labelXSmall.fontSize, maxFontSize = typography.mono.fontSize),
         modifier = modifier
             .semantics { contentDescription = description }
             .sizeIn(minHeight = dimens.minTouch)
