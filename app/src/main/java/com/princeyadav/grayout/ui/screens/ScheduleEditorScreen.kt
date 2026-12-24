@@ -26,6 +26,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -53,10 +54,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -158,6 +162,7 @@ fun ScheduleEditorScreen(
                 text = if (isEditMode) "Edit schedule" else "New schedule",
                 style = typography.headingSmall,
                 color = colors.text,
+                modifier = Modifier.semantics { heading() },
             )
         }
 
@@ -221,6 +226,7 @@ fun ScheduleEditorScreen(
                 text = overlapError,
                 style = typography.bodyMedium,
                 color = colors.danger,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
 
             Spacer(modifier = Modifier.height(dimens.cardGap))
@@ -471,16 +477,29 @@ private fun TimeLabel(text: String, modifier: Modifier) {
     )
 }
 
-/** An outlined, tappable time. Fills its column, so the start and end boxes are always the same width. */
+/**
+ * An outlined, tappable time. Fills its column, so the start and end boxes are always the same width.
+ * The time stays on one line: `mono`, or smaller when a narrow phone or larger text leaves no room.
+ */
 @Composable
-private fun TimeBox(time: String, description: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun TimeBox(
+    time: String,
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
     val colors = GrayoutTheme.colors
+    val typography = GrayoutTheme.typography
     val dimens = GrayoutTheme.dimens
     Text(
         text = time,
-        style = GrayoutTheme.typography.mono,
+        style = typography.mono,
         color = colors.text,
         textAlign = TextAlign.Center,
+        maxLines = 1,
+        softWrap = false,
+        autoSize = TextAutoSize.StepBased(minFontSize = typography.labelXSmall.fontSize, maxFontSize = typography.mono.fontSize),
         modifier = modifier
             .semantics { contentDescription = description }
             .sizeIn(minHeight = dimens.minTouch)
@@ -493,7 +512,7 @@ private fun TimeBox(time: String, description: String, enabled: Boolean, onClick
                 indication = ripple(),
                 onClick = onClick,
             )
-            .padding(horizontal = dimens.cardGap, vertical = dimens.tightGap),
+            .padding(horizontal = dimens.microGap, vertical = dimens.tightGap),
     )
 }
 

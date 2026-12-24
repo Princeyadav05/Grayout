@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -179,11 +180,11 @@ class ScheduleViewModelTest {
         runCurrent()
         viewModel.toggleEnabled(row)
         runCurrent()
-        val optimistic = viewModel.schedules.value.single().isEnabled
+        val optimistic = viewModel.schedules.value!!.single().isEnabled
         val stored = dao.getById(id)!!.isEnabled
         viewModel.toggleEnabled(row)
         runCurrent()
-        val reversed = viewModel.schedules.value.single().isEnabled
+        val reversed = viewModel.schedules.value!!.single().isEnabled
         gate.complete(Unit)
         advanceUntilIdle()
 
@@ -192,7 +193,7 @@ class ScheduleViewModelTest {
         assertFalse(reversed)
         assertEquals(listOf("invalidate", "reschedule"), alarm.calls)
         assertFalse(dao.getById(id)!!.isEnabled)
-        assertFalse(viewModel.schedules.value.single().isEnabled)
+        assertFalse(viewModel.schedules.value!!.single().isEnabled)
         assertEquals(null, viewModel.enableError.value)
     }
 
@@ -219,7 +220,7 @@ class ScheduleViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf(a), dao.getEnabledSchedules().map { it.id })
-        assertFalse(viewModel.schedules.value.last().isEnabled)
+        assertFalse(viewModel.schedules.value!!.last().isEnabled)
         assertEquals(b to "Overlaps with \"First\"", viewModel.enableError.value)
     }
 
@@ -240,14 +241,14 @@ class ScheduleViewModelTest {
         runCurrent()
         viewModel.toggleEnabled(row)
         advanceUntilIdle()
-        assertTrue(viewModel.schedules.value.single().isEnabled)
+        assertTrue(viewModel.schedules.value!!.single().isEnabled)
         assertEquals(id to "Couldn't change this schedule. Try again.", viewModel.enableError.value)
         assertEquals("coverage is rebuilt after the failed write", listOf("invalidate", "reschedule"), alarm.calls)
 
         fail = false
         viewModel.toggleEnabled(row)
         advanceUntilIdle()
-        assertFalse(viewModel.schedules.value.single().isEnabled)
+        assertFalse(viewModel.schedules.value!!.single().isEnabled)
         assertEquals(null, viewModel.enableError.value)
     }
 
@@ -627,5 +628,23 @@ class ScheduleViewModelTest {
         assertEquals(1, tuesday.segments.size)
         assertEquals("Focus", tuesday.line?.name)
         assertTrue(tuesday.now < 0.01f)
+    }
+
+    @Test
+    fun `schedules and today stay null until the first rows arrive`() = runTest {
+        val rows = MutableSharedFlow<List<Schedule>>(replay = 1)
+        repository = ScheduleRepository(object : ScheduleDao by dao {
+            override fun getAllSchedules() = rows
+        }, dispatcherRule.dispatcher)
+        val viewModel = vm()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.schedules.collect {} }
+        runCurrent()
+        assertNull(viewModel.schedules.value)
+        assertNull(viewModel.today.value)
+
+        rows.emit(emptyList())
+        runCurrent()
+        assertEquals(emptyList<Schedule>(), viewModel.schedules.value)
+        assertEquals(DayOfWeek.MONDAY, viewModel.today.value?.date?.dayOfWeek)
     }
 }

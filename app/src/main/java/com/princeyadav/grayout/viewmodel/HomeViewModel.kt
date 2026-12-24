@@ -62,11 +62,11 @@ class HomeViewModel(
     private val _enforcementInterval = MutableStateFlow(0)
     val enforcementInterval: StateFlow<Int> = _enforcementInterval.asStateFlow()
 
-    /** The schedule line on Home's status card; null when nothing is running or upcoming. */
+    /** The schedule line on Home's status card; null when nothing is running or upcoming, or [today] is not loaded. */
     private val _scheduleLine = MutableStateFlow<HomeScheduleLine?>(null)
     val scheduleLine: StateFlow<HomeScheduleLine?> = _scheduleLine.asStateFlow()
 
-    /** Today's windows for the Status card strip; refreshed every minute while Home is resumed. */
+    /** Today's windows for the Status card strip, null until loaded; refreshed every minute while Home is resumed. */
     private val _today = MutableStateFlow<TodayState?>(null)
     internal val today: StateFlow<TodayState?> = _today.asStateFlow()
 

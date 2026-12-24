@@ -19,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.princeyadav.grayout.logic.aboutStatusLine
@@ -36,7 +38,8 @@ fun SettingsScreen(
     isServiceRunning: Boolean,
     /** False when the service stops by design: automatic restore is off and no app is kept in color. */
     isServiceExpected: Boolean,
-    isAnyScheduleEnabled: Boolean,
+    /** Null until the schedules are loaded. */
+    isAnyScheduleEnabled: Boolean?,
     versionName: String,
     isAdbPermissionGranted: Boolean,
     isUsageAccessGranted: Boolean,
@@ -70,6 +73,7 @@ fun SettingsScreen(
                 text = "Settings",
                 style = typography.headingMedium,
                 color = colors.text,
+                modifier = Modifier.semantics { heading() },
             )
         }
 

@@ -83,4 +83,13 @@ class ScheduleCoverageTest {
         assertTrue(covered(focus, "2026-04-13T09:30:00Z", utc))
         assertFalse(covered(focus, "2026-04-13T09:30:00Z", ZoneOffset.ofHours(2)))
     }
+
+    @Test
+    fun snapshotGivesHomeTheSameStripAndLinesAsTheStoredSchedules() {
+        val stored = listOf(s("MON", 9, 0, 17, 0), s("MON", 10, 0, 14, 0), s("TUE", 8, 0, 9, 0), s("MON", 20, 0, 21, 0, enabled = false))
+        val now = Instant.parse("2026-04-13T12:00:00Z")
+        val covered = todayState(decodeCoverage(encodeCoverage(stored)), now, utc)
+        assertEquals(2, covered.active.size)
+        assertEquals(todayState(stored, now, utc).segments, covered.segments)
+    }
 }
