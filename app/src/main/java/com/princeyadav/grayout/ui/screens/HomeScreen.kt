@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,9 +58,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.princeyadav.grayout.R
 import com.princeyadav.grayout.logic.TodayState
+import com.princeyadav.grayout.model.formatTime
 import com.princeyadav.grayout.service.EnforcementPrefs
+import com.princeyadav.grayout.service.restoreWallMillis
 import com.princeyadav.grayout.ui.components.Chevron
 import com.princeyadav.grayout.ui.components.GrayoutCard
 import com.princeyadav.grayout.ui.components.GrayoutToggle
@@ -72,6 +76,8 @@ import com.princeyadav.grayout.ui.rememberIs24HourFormat
 import com.princeyadav.grayout.ui.theme.GrayoutTheme
 import com.princeyadav.grayout.viewmodel.HomeActiveSchedule
 import com.princeyadav.grayout.viewmodel.HomeScheduleLine
+import java.time.Instant
+import java.time.ZoneId
 
 @Composable
 internal fun HomeScreen(
@@ -92,6 +98,7 @@ internal fun HomeScreen(
     onShowSetup: () -> Unit,
     onRetryToggle: () -> Unit,
     onFixUsageAccess: () -> Unit,
+    restoreAtElapsed: Long?,
     onlyDuringSchedules: Boolean,
     onOnlyDuringSchedulesChange: (Boolean) -> Unit,
     showNotificationPrompt: Boolean,
@@ -129,6 +136,7 @@ internal fun HomeScreen(
 
         RestoreCard(
             enforcementInterval = enforcementInterval,
+            restoreAtElapsed = restoreAtElapsed.takeIf { !isGrayscaleOn },
             onIntervalChange = onEnforcementIntervalChange,
             onlyDuringSchedules = onlyDuringSchedules,
             onOnlyDuringSchedulesChange = onOnlyDuringSchedulesChange,
@@ -419,6 +427,8 @@ private fun ToggleFailureRow(target: Boolean, onRetry: () -> Unit) {
 @Composable
 private fun RestoreCard(
     enforcementInterval: Int,
+    /** When the running countdown ends, or null when there is none. */
+    restoreAtElapsed: Long?,
     onIntervalChange: (Int) -> Unit,
     onlyDuringSchedules: Boolean,
     onOnlyDuringSchedulesChange: (Boolean) -> Unit,
@@ -451,6 +461,7 @@ private fun RestoreCard(
                             // Before setup nothing can turn grayscale on yet, so no line may imply it already works.
                             !isPermissionGranted -> "Takes effect after setup."
                             enforcementInterval <= 0 -> "Schedules still apply."
+                            restoreAtElapsed != null -> "Comes back at ${restoreTimeText(restoreAtElapsed)}."
                             onlyDuringSchedules -> "Only during schedules."
                             else -> "Turns grayscale back on."
                         },
@@ -569,6 +580,21 @@ private fun NotificationPromptCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
                 PillButton(label = "Not now", onClick = onDismiss)
             }
         }
+    }
+}
+
+/** The countdown's end as a clock time. Read again on resume, so a new clock or time zone shows up. */
+@Composable
+private fun restoreTimeText(restoreAtElapsed: Long): String {
+    val is24Hour = rememberIs24HourFormat()
+    var resumes by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumes++
+        onPauseOrDispose {}
+    }
+    return remember(restoreAtElapsed, is24Hour, resumes) {
+        val at = Instant.ofEpochMilli(restoreWallMillis(restoreAtElapsed)).atZone(ZoneId.systemDefault())
+        formatTime(at.hour, at.minute, is24Hour)
     }
 }
 

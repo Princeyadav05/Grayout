@@ -192,7 +192,7 @@ class DaltonizerPlanTest {
             val baseline = DaltonizerState(0, mode)
             assertEquals(
                 DaltonizerPlan(write = baseline, captureBaseline = null),
-                daltonizerPlan(false, DaltonizerState(1, mode), baseline, activationPending = true),
+                daltonizerPlan(false, DaltonizerState(0, 0), baseline, activationPending = true),
             )
         }
     }
@@ -201,7 +201,30 @@ class DaltonizerPlanTest {
     fun `enable retry keeps original baseline instead of capturing its own partial state`() {
         assertEquals(
             DaltonizerPlan(write = GRAYSCALE_ON_STATE, captureBaseline = null),
-            daltonizerPlan(true, DaltonizerState(1, 12), DaltonizerState(0, 12), activationPending = true),
+            daltonizerPlan(true, DaltonizerState(0, 0), DaltonizerState(0, 12), activationPending = true),
+        )
+    }
+
+    @Test
+    fun `a correction the user turns on after a failed enable is theirs`() {
+        val correction = DaltonizerState(1, 12)
+        assertEquals(
+            DaltonizerPlan(write = correction, captureBaseline = null),
+            daltonizerPlan(false, correction, DaltonizerState(0, 12), activationPending = true),
+        )
+    }
+
+    @Test
+    fun `an unfinished enable left by a flag-first build keeps its baseline`() {
+        val baseline = DaltonizerState(0, 12)
+        val partial = DaltonizerState(1, 12)
+        assertEquals(
+            DaltonizerPlan(write = GRAYSCALE_ON_STATE, captureBaseline = null),
+            daltonizerPlan(true, partial, baseline, activationPending = true, flagFirstActivation = true),
+        )
+        assertEquals(
+            DaltonizerPlan(write = baseline, captureBaseline = null),
+            daltonizerPlan(false, partial, baseline, activationPending = true, flagFirstActivation = true),
         )
     }
 
@@ -230,5 +253,73 @@ class DaltonizerPlanTest {
             DaltonizerPlan(write = external, captureBaseline = null),
             daltonizerPlan(false, external, null, activationPending = true),
         )
+    }
+
+    // --- writeDaltonizerState ---
+
+    /** In-memory daltonizer that records each write and the state after it. */
+    private class FakeSettings(var state: DaltonizerState, val drop: (String) -> Boolean = { false }) {
+        val writes = mutableListOf<String>()
+        val shown = mutableListOf<DaltonizerState>()
+
+        fun read(key: String) = if (key == DALTONIZER_ENABLED) state.enabled else state.mode
+
+        fun write(key: String, value: Int) {
+            writes += key
+            if (drop(key)) return
+            state = if (key == DALTONIZER_ENABLED) state.copy(enabled = value) else state.copy(mode = value)
+            shown += state
+        }
+
+        fun moveTo(target: DaltonizerState) = writeDaltonizerState(state, target, ::read, ::write)
+    }
+
+    @Test
+    fun `turning on and off over an active correction writes only the mode`() {
+        val correction = DaltonizerState(1, 12)
+        val settings = FakeSettings(correction)
+
+        val on = daltonizerPlan(enable = true, current = settings.state, baseline = null)
+        assertTrue(settings.moveTo(on.write))
+        assertEquals(GRAYSCALE_ON_STATE, settings.state)
+
+        val off = daltonizerPlan(enable = false, current = settings.state, baseline = on.captureBaseline)
+        assertTrue(settings.moveTo(off.write))
+        assertEquals(correction, settings.state)
+        assertEquals(listOf(DALTONIZER_MODE, DALTONIZER_MODE), settings.writes)
+    }
+
+    @Test
+    fun `a full toggle never shows a stored correction in between`() {
+        for (baseline in listOf(NEUTRAL_OFF_STATE, DaltonizerState(0, 12))) {
+            val settings = FakeSettings(baseline)
+            assertTrue(settings.moveTo(GRAYSCALE_ON_STATE))
+            assertTrue(settings.moveTo(baseline))
+            assertEquals(
+                listOf(DaltonizerState(0, 0), GRAYSCALE_ON_STATE, DaltonizerState(0, 0), baseline),
+                settings.shown,
+            )
+        }
+    }
+
+    @Test
+    fun `a dropped first write is retried once and never followed by the second`() {
+        val enabling = FakeSettings(DaltonizerState(0, 12), drop = { it == DALTONIZER_MODE })
+        assertFalse(enabling.moveTo(GRAYSCALE_ON_STATE))
+        assertEquals(listOf(DALTONIZER_MODE, DALTONIZER_MODE), enabling.writes)
+        assertEquals(DaltonizerState(0, 12), enabling.state)
+
+        val disabling = FakeSettings(GRAYSCALE_ON_STATE, drop = { it == DALTONIZER_ENABLED })
+        assertFalse(disabling.moveTo(DaltonizerState(0, 12)))
+        assertEquals(listOf(DALTONIZER_ENABLED, DALTONIZER_ENABLED), disabling.writes)
+        assertEquals(GRAYSCALE_ON_STATE, disabling.state)
+    }
+
+    @Test
+    fun `a write lost once succeeds on the retry`() {
+        var drops = 1
+        val settings = FakeSettings(NEUTRAL_OFF_STATE, drop = { it == DALTONIZER_ENABLED && drops-- > 0 })
+        assertTrue(settings.moveTo(GRAYSCALE_ON_STATE))
+        assertEquals(listOf(DALTONIZER_MODE, DALTONIZER_ENABLED, DALTONIZER_ENABLED), settings.writes)
     }
 }

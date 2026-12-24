@@ -20,14 +20,17 @@ class FakeGrayscaleController : GrayscaleController {
     var setGrayscaleCallCount = 0
     /** Simulates a rejected or unverified write while the permission is granted. */
     var failWrites = false
+    /** Runs at the end of each write, still inside it: a tap or an outside change mid-write. */
+    var duringWrite: () -> Unit = {}
 
     override fun isGrayscaleEnabled() = grayscaleEnabled
 
     override fun setGrayscale(enabled: Boolean): Boolean {
         setGrayscaleCallCount++
-        if (!canWrite || failWrites) return false
-        grayscaleEnabled = enabled
-        return true
+        val success = canWrite && !failWrites
+        if (success) grayscaleEnabled = enabled
+        duringWrite()
+        return success
     }
 
     override fun canWriteSecureSettings() = canWrite

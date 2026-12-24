@@ -59,7 +59,7 @@ class ScheduleEditorViewModel(
     val isSaved: StateFlow<Boolean> = _isSaved
 
     private var editingScheduleId: Long = scheduleId
-    private var editingIsEnabled: Boolean = true
+    private var loadedSchedule: Schedule? = null
 
     private val isBusy: Boolean
         get() = _isLoading.value || _isSaving.value || _isSaved.value
@@ -77,7 +77,7 @@ class ScheduleEditorViewModel(
                     _overlapError.value = "This schedule is no longer available. Go back to schedules."
                     return@launch
                 }
-                editingIsEnabled = schedule.isEnabled
+                loadedSchedule = schedule
                 _name.value = schedule.name
                 _selectedDays.value = schedule.daysOfWeekList.toSet()
                 _startHour.value = schedule.startTimeHour
@@ -129,7 +129,7 @@ class ScheduleEditorViewModel(
         _overlapError.value = null
     }
 
-    fun save() = save(isEnabled = editingIsEnabled)
+    fun save() = save(isEnabled = loadedSchedule?.isEnabled ?: true)
 
     /** Explicitly preserve the draft without activating an unusable schedule. */
     fun saveAsDisabled() = save(isEnabled = false)
@@ -190,9 +190,8 @@ class ScheduleEditorViewModel(
                 // insert a second schedule. Leaving the screen must not cancel
                 // between the commit and its alarms.
                 withContext(NonCancellable) {
-                    alarmManager.invalidateCoverage()
-                    editingScheduleId = repository.save(schedule)
-                    editingIsEnabled = isEnabled
+                    editingScheduleId = repository.save(schedule, alarmManager::invalidateCoverage)
+                    loadedSchedule = schedule.copy(id = editingScheduleId)
                     didPersist = true
                     alarmManager.reschedule(repository, keepManualChoice = true)
                 }
@@ -203,6 +202,7 @@ class ScheduleEditorViewModel(
                 _overlapError.value = if (didPersist) {
                     "Schedule saved, but alarms couldn't be updated. Tap Save to retry."
                 } else {
+                    withContext(NonCancellable) { alarmManager.recoverFromFailedWrite(repository) }
                     "Couldn't save this schedule. Try again."
                 }
             } finally {
@@ -220,8 +220,8 @@ class ScheduleEditorViewModel(
             try {
                 withContext(NonCancellable) {
                     if (!_isDeleted.value) {
-                        alarmManager.invalidateCoverage()
-                        repository.getById(editingScheduleId)?.let { repository.delete(it) }
+                        // Room deletes by primary key. The loaded row already has it.
+                        repository.delete(checkNotNull(loadedSchedule), alarmManager::invalidateCoverage)
                         _isDeleted.value = true
                     }
                     didDelete = true
@@ -234,6 +234,7 @@ class ScheduleEditorViewModel(
                 _overlapError.value = if (didDelete) {
                     "Schedule deleted, but alarms couldn't be updated. Tap Delete schedule to retry."
                 } else {
+                    withContext(NonCancellable) { alarmManager.recoverFromFailedWrite(repository) }
                     "Couldn't delete this schedule. Try again."
                 }
             } finally {

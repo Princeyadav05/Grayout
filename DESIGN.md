@@ -56,8 +56,8 @@ The `MaterialTheme` color scheme in `Theme.kt` is wired from these same tokens s
 ## Typography
 
 Two font families, bundled as TTFs in `res/font` (SIL Open Font License, see `licenses/Geist-OFL.txt`):
-- **Geist** — weights 400 / 500 / 600 / 700 / 800
-- **Geist Mono** — weights 500 / 700
+- **Geist** — weights 400 / 600 / 700 / 800, without hinting
+- **Geist Mono** — weights 500 / 700, Latin letters, digits and basic punctuation only (times, intervals, the ADB command)
 
 Styles are defined on `GrayoutTheme.typography`.
 
@@ -114,6 +114,7 @@ All in `Dimens.kt` on `GrayoutTheme.dimens`.
 | `borderThick`  | 2dp    | Active card border, focused input border             |
 | `radiusXs`     | 4dp    | App icon corners on Home's Kept in color card        |
 | `appIcon`      | 40dp   | App icon in Kept in color app rows                   |
+| `loadingLabel` | 120dp  | App name block in a loading app row                  |
 | `iconButton`   | 40dp   | The search field's Clear target                      |
 | `dayCircle`    | 40dp   | Largest painted day circle in the editor             |
 | `presetPadH` / `presetPadV` | 14dp / 6dp | Padding inside the editor's repeat preset pills |
@@ -131,11 +132,12 @@ All motion constants live in the `GrayoutMotion` object in `Motion.kt`. These ar
 
 | Constant         | Value       | Usage                                                        |
 |------------------|-------------|--------------------------------------------------------------|
+| `Screen`         | 70 ms       | Fade between screens and tabs, and the bottom bar highlight that moves with it (Navigation's default is 700 ms) |
 | `Fast`           | 180 ms      | Chip flicks, pill state, press/hover, toggle thumb           |
-| `Slow`           | 320 ms      | Main state changes, card border tint, screen transitions    |
+| `Slow`           | 320 ms      | Main state changes, card border tint                        |
 | `Easing`         | `FastOutSlowInEasing` | The single easing curve everywhere             |
 
-No spring physics, no bounce, no custom easings. If you need a duration, pick `Fast` or `Slow`.
+No spring physics, no bounce, no custom easings. If you need a duration, pick `Screen`, `Fast` or `Slow`.
 
 ---
 
@@ -158,7 +160,7 @@ Three cards, each fact shown once:
   - Under the schedule lines, when an enabled schedule has a window today, the same `TodayStrip` as Schedules, with no sentence (the lines above already say what runs). It is part of the tappable row and hidden from TalkBack. Home refreshes it every minute while resumed.
   - Before the grayscale permission is granted the card is replaced by the **Setup** card: "One-time setup", one paragraph ending "Until then, Grayout can't switch grayscale." (what setup unlocks, never the current state: grayscale may already be on through system settings), and a filled "Start setup" pill that opens the setup guide.
   - If a write fails while the permission is granted, an inline row under the switch shows the warning icon + "Couldn't turn on grayscale" in `danger` + an underlined "Try again". Polite live region.
-- **Automatic restore**: the current value, "5 min" in `mono` or "Off" in `titleMedium`, and under it one `bodyRegular` helper line, both in one column (the same value-to-helper gap as Kept in color), with an outlined "Change" pill centered vertically at the row end. The helper is one short line that fits beside the pill: "Schedules still apply." when off, "Only during schedules." or "Turns grayscale back on." when on. Before setup (grayscale permission not granted, the same state that shows the Setup card) the helper says "Takes effect after setup." whatever the value. "Change" opens a bottom sheet with a radio list (Off, 1, 5, 10, 15, 30 min; radios use `accent`) and an "Only during schedules" switch ("Outside a schedule, off stays off."). With it on, the helper reads "Only during schedules." and the notification shows "Grayscale comes back with the next schedule" when a restore would land outside a window.
+- **Automatic restore**: the current value, "5 min" in `mono` or "Off" in `titleMedium`, and under it one `bodyRegular` helper line, both in one column (the same value-to-helper gap as Kept in color), with an outlined "Change" pill centered vertically at the row end. The helper is one short line that fits beside the pill: "Schedules still apply." when off, "Comes back at 9:41 PM." while a countdown runs, else "Only during schedules." or "Turns grayscale back on." when on. Before setup (grayscale permission not granted, the same state that shows the Setup card) the helper says "Takes effect after setup." whatever the value. "Change" opens a bottom sheet with a radio list (Off, 1, 5, 10, 15, 30 min; radios use `accent`) and an "Only during schedules" switch ("Outside a schedule, off stays off."). With it on, the helper reads "Only during schedules." and the notification shows "Grayscale comes back with the next schedule" when a restore would land outside a window.
 - **Notification prompt** (only once, right after automatic restore is first turned on while notifications are off): an active card, "See when grayscale comes back?", one sentence, "Allow notifications" (filled) and "Not now" (outlined). Either answer is remembered. The app never asks at launch.
 - **Kept in color**: the value in `titleMedium`, like the restore card's "Off": "3 apps", or "None yet" with a `bodyRegular` `textMuted` line under it, "Grayscale applies to every app." ("Takes effect after setup." before setup). Up to three app icons, "+N", chevron. The whole card is the tap target, so the row has no `minTouch` height and the padding is even top and bottom. When apps are kept in color but usage access is off: warning icon + "Paused: usage access is off" in `warning` + "Fix".
 
@@ -210,6 +212,11 @@ Three cards, each fact shown once:
 - Each app row is one switch: `toggleable` with `Role.Switch` on the whole row (at least `minTouch` tall), announced "Keep Camera in color", with a drawing-only `GrayoutToggle(onCheckedChange = null)`. A tap anywhere on the row toggles the app.
 - While it shows, app toggles look normal and stay tappable, so users can pick apps ahead of time. The banner alone explains the pause; TalkBack hears "On, paused" / "Off, paused" on each row.
 - Vertical rhythm: `tightGap` from banner to search, `microGap` from search to the chip row (the chips sit inside a 48dp target, so the visible gap is larger), `tightGap` above and below each list header.
+
+### Loading app rows (exclusions)
+- Until the first list arrives: section label `LOADING APPS`, then rows with the same height and columns as real ones, drawn as plain `surface` blocks (icon, name, toggle). No shimmer and no spinner. The space of the chip row stays reserved, so nothing moves when the list arrives.
+- Names and toggles show first. Each icon loads when its row appears; until then an `appIcon` block in `surface` with `radiusSm` corners holds its place. No fade.
+- "No apps match" shows only when a search finds nothing in a loaded list.
 
 ### Kept in color wording
 - The screen says "Kept in color" / "keep in color" everywhere a user can see or hear it: list header `KEPT IN COLOR · 3`, "Keep all in color" / "All kept in color", the snackbar "3 apps kept in color", and toggles announced as "Keep Camera in color". Never "Exclude", "Excluded" or "Exclusions" in copy. Code identifiers and prefs keys keep their `exclusion` names.

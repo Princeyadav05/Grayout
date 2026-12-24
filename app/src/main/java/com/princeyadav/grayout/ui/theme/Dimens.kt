@@ -34,6 +34,7 @@ data class GrayoutDimens(
     val borderThick: Dp = 2.dp,
     val radiusXs: Dp = 4.dp,
     val appIcon: Dp = 40.dp,
+    val loadingLabel: Dp = 120.dp,
     val iconButton: Dp = 40.dp,
     val dayCircle: Dp = 40.dp,
     val presetPadH: Dp = 14.dp,

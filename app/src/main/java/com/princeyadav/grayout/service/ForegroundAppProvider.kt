@@ -1,8 +1,11 @@
 package com.princeyadav.grayout.service
 
 import android.app.usage.UsageEvents
+import android.app.usage.UsageEventsQuery
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.os.Build
+import android.os.SystemClock
 
 /**
  * Reads the package of the current foreground app. This is the seam that lets
@@ -13,44 +16,24 @@ import android.content.Context
 interface ForegroundAppProvider {
 
     /**
-     * The package of the most recently foregrounded app, or `null` if it cannot
-     * be determined (empty query window or usage access not granted).
-     *
-     * Contract:
-     *
-     * 1. **Own-package passthrough.** This returns the true latest
-     *    `MOVE_TO_FOREGROUND` package **verbatim, including this app's own
-     *    package** (`com.princeyadav.grayout`). It must NOT skip the own package
-     *    and must NOT substitute a previously-seen package for an own-package
-     *    event. Carrying a last-known package forward across *empty* reads is the
-     *    detector's job ([ForegroundAppDetector.tickOnce]); [nextExclusionTransition]
-     *    is the single place that maps own -> [ExclusionTransition.None].
-     *    Substituting here could resurface a stale *excluded* package and trigger
-     *    a premature `Exit` (re-graying) while the user is looking at Grayout.
-     *
-     * 2. **Null contract.** Returns `null` on an empty query window or when usage
-     *    access is denied, so the detector maps it to [ExclusionTransition.None]
-     *    and never crashes. Detection latency is ~2-4s (UsageStats flush lag).
-     *
-     * 3. **Lock-screen-after-SCREEN_ON.** A poll fired right after
-     *    `ACTION_SCREEN_ON` may run while the keyguard is still up. `queryEvents`
-     *    still reports the last real foreground app (the keyguard does not emit
-     *    `MOVE_TO_FOREGROUND`), so the detector's last-known-package + own/None
-     *    handling prevent a spurious `Exit` on the lock screen.
+     * Return the latest foreground package, including our own, or null on an
+     * empty or denied read. The detector gates reads on the keyguard, carries
+     * the last known package and decides when to end an exclusion.
      */
     fun currentForegroundPackage(): String?
+
+    /** The app resumed since [beginMs] and still in front, for one shown over the lock screen. Null when there is none. */
+    fun foregroundPackageSince(beginMs: Long): String? = null
+
+    /** Reset on wake. A usage-access gap also permits one validated history lookup. */
+    fun resetWindow(recoverHistory: Boolean = false) {}
 }
 
 /**
  * Production [ForegroundAppProvider] backed by [UsageStatsManager.queryEvents].
  *
- * Selects the package of the latest `MOVE_TO_FOREGROUND` event within a
- * [LOOKBACK_MS] window. The first background poll can make one conservative
- * [RECOVERY_LOOKBACK_MS] fallback query, resolving an app left open across process
- * death without repeatedly scanning history. `MOVE_TO_FOREGROUND` (value 1) is used rather than
- * `ACTIVITY_RESUMED` because the latter is API 29+ and would break the
- * minSdk-26 build; `MOVE_TO_FOREGROUND` is available since API 21 and still
- * delivered on newer releases.
+ * The first poll after process start or an access gap can recover an app
+ * that stayed open beyond the recent window. Normal polls need only resumes.
  */
 class UsageStatsForegroundProvider(
     context: Context,
@@ -60,20 +43,35 @@ class UsageStatsForegroundProvider(
     private val usageStatsManager: UsageStatsManager? =
         context.getSystemService(UsageStatsManager::class.java)
 
-    private val lookup = ForegroundRecoveryLookup(::queryForegroundPackage, nowMs)
+    private val lookup = ForegroundRecoveryLookup(::queryForegroundPackage, nowMs, SystemClock::elapsedRealtime)
+
+    override fun resetWindow(recoverHistory: Boolean) = lookup.resetWindow(recoverHistory)
 
     override fun currentForegroundPackage(): String? = lookup.currentForegroundPackage()
+
+    // Validated: closing the app or showing the lock screen again clears it.
+    override fun foregroundPackageSince(beginMs: Long): String? =
+        queryForegroundPackage(beginMs, System.currentTimeMillis(), validateHistory = true)?.packageName
 
     // MOVE_TO_FOREGROUND is @Deprecated since API 29 in favour of ACTIVITY_RESUMED,
     // but ACTIVITY_RESUMED is API 29+ and this app's minSdk is 26. MOVE_TO_FOREGROUND
     // is still delivered on every supported release, so it is the correct choice.
     @Suppress("DEPRECATION")
-    private fun queryForegroundPackage(begin: Long, end: Long, validateHistory: Boolean): String? {
+    private fun queryForegroundPackage(begin: Long, end: Long, validateHistory: Boolean): ForegroundSample? {
         val events = try {
-            usageStatsManager?.queryEvents(begin, end)
+            // Filter before crossing Binder where supported. Recovery history
+            // also needs pauses, screen-off, keyguard and reboot events.
+            if (!validateHistory && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                usageStatsManager?.queryEvents(
+                    UsageEventsQuery.Builder(begin, end)
+                        .setEventTypes(UsageEvents.Event.ACTIVITY_RESUMED)
+                        .build(),
+                )
+            } else usageStatsManager?.queryEvents(begin, end)
         } catch (_: SecurityException) {
             null
         } ?: return null
+        if (!events.hasNextEvent()) return null
         val event = UsageEvents.Event()
         val history = if (validateHistory) ForegroundHistory() else null
         var latestPackage: String? = null
@@ -100,6 +98,7 @@ class UsageStatsForegroundProvider(
                 latestPackage = event.packageName
             }
         }
-        return if (validateHistory) history?.packageName else latestPackage
+        val pkg = if (validateHistory) history?.packageName else latestPackage
+        return pkg?.let { ForegroundSample(it, latestTime) }
     }
 }

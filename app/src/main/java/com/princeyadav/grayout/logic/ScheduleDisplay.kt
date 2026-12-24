@@ -24,17 +24,22 @@ internal fun scheduleColorIndex(id: Long): Int = Math.floorMod(id - 1, 3L).toInt
 /** Every enabled schedule running now, each with its configured end, in list order. Legacy windows can overlap. */
 internal fun activeScheduleLines(schedules: List<Schedule>, now: Instant, zone: ZoneId): List<ScheduleLine> =
     schedules.filter { it.isEnabled }.mapNotNull { schedule ->
-        windows(schedule, now, zone)
-            .firstOrNull { !now.isBefore(it.from) && now.isBefore(it.until) }
-            ?.let { ScheduleLine(schedule.id, schedule.name, it.localEnd, isActive = true) }
+        activeLine(schedule, windows(schedule, now, zone), now)
     }
+
+private fun activeLine(schedule: Schedule, windows: List<Window>, now: Instant): ScheduleLine? =
+    windows.firstOrNull { !now.isBefore(it.from) && now.isBefore(it.until) }
+        ?.let { ScheduleLine(schedule.id, schedule.name, it.localEnd, isActive = true) }
 
 /** "Focus until 10:00 AM, Night until 6:00 AM": each running schedule named with its formatted end. */
 internal fun activeSchedulesText(namesAndEnds: List<Pair<String, String>>): String =
     namesAndEnds.joinToString(", ") { (name, end) -> "$name until $end" }
 
 internal fun scheduleLine(schedules: List<Schedule>, now: Instant, zone: ZoneId): ScheduleLine? {
-    activeScheduleLines(schedules, now, zone).firstOrNull()?.let { return it }
+    return activeScheduleLines(schedules, now, zone).firstOrNull() ?: upcomingLine(schedules, now, zone)
+}
+
+private fun upcomingLine(schedules: List<Schedule>, now: Instant, zone: ZoneId): ScheduleLine? {
     val enabled = schedules.filter { it.isEnabled }
     return enabled
         .mapNotNull { s -> nextScheduleStart(listOf(s), now, zone)?.let { s to it } }
@@ -61,9 +66,10 @@ private fun windows(schedule: Schedule, now: Instant, zone: ZoneId): List<Window
     val today = now.atZone(zone).toLocalDate()
     val start = LocalTime.of(schedule.startTimeHour, schedule.startTimeMinute)
     val end = LocalTime.of(schedule.endTimeHour, schedule.endTimeMinute)
+    val days = schedule.daysOfWeekList
     return (-1L..7L).mapNotNull { offset ->
         val date = today.plusDays(offset)
-        if (date.dayOfWeek !in schedule.daysOfWeekList) return@mapNotNull null
+        if (date.dayOfWeek !in days) return@mapNotNull null
         val localEnd = (if (start.isBefore(end)) date else date.plusDays(1)).atTime(end)
         val from = date.atTime(start).atZone(zone).toInstant()
         val until = localEnd.atZone(zone).toInstant()
@@ -114,9 +120,11 @@ internal fun todayState(schedules: List<Schedule>, now: Instant, zone: ZoneId): 
     val dayMillis = Duration.between(dayStart, dayEnd).toMillis().toFloat()
     fun fraction(at: Instant) = Duration.between(dayStart, at).toMillis() / dayMillis
 
+    val active = mutableListOf<ScheduleLine>()
     val segments = schedules.filter { it.isEnabled }.flatMap { schedule ->
-        windows(schedule, now, zone)
-            .filter { it.until.isAfter(dayStart) && it.from.isBefore(dayEnd) }
+        val windows = windows(schedule, now, zone)
+        activeLine(schedule, windows, now)?.let { active.add(it) }
+        windows.filter { it.until.isAfter(dayStart) && it.from.isBefore(dayEnd) }
             .map {
                 DaySegment(
                     scheduleId = schedule.id,
@@ -125,7 +133,8 @@ internal fun todayState(schedules: List<Schedule>, now: Instant, zone: ZoneId): 
                 )
             }
     }
-    return TodayState(date, fraction(now), segments, scheduleLine(schedules, now, zone), activeScheduleLines(schedules, now, zone))
+    val line = active.firstOrNull() ?: upcomingLine(schedules, now, zone)
+    return TodayState(date, fraction(now), segments, line, active)
 }
 
 /** A [segment] drawn in lane [lane] of [lanes] equal horizontal lanes; [lanes] is 1 unless it overlaps another. */

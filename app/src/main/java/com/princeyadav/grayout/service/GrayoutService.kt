@@ -1,6 +1,8 @@
 package com.princeyadav.grayout.service
 
 import android.app.AlarmManager
+import android.app.AppOpsManager
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,6 +16,7 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
@@ -44,13 +47,25 @@ class GrayoutService : Service() {
     private var currentInterval = 0
     private var hasReceivedStartCommand = false
     private var countdownTargetElapsedMs = 0L
+        set(value) {
+            field = value
+            _restoreAtElapsed.value = value.takeIf { it > 0L }
+        }
 
     // Read by the detector's background poll thread (isScreenOn), written on the main
     // thread from screenReceiver, so it must be @Volatile for cross-thread visibility.
     @Volatile
     private var isScreenInteractive = true
 
-    private val grayscaleObserver = object : ContentObserver(handler) {
+    // Off the main thread: one pass writes prefs to disk and calls AlarmManager and
+    // NotificationManager, and it can wait on GrayscaleStateLock while a write finishes.
+    // On the main thread that held up the frame that shows the user's tap.
+    private val observerThread = HandlerThread("grayscale-observer").apply { start() }
+
+    /** What the last observer pass acted on and left behind. Guarded by [GrayscaleStateLock]. */
+    private var lastObserverPass: ObserverPass? = null
+
+    private val grayscaleObserver = object : ContentObserver(Handler(observerThread.looper)) {
         override fun onChange(selfChange: Boolean) {
             synchronized(GrayscaleStateLock) {
                 // Intentional no-op at interval 0: enforcement must never schedule
@@ -61,28 +76,43 @@ class GrayoutService : Service() {
                 // which is acceptable (the copy is static).
                 if (currentInterval <= 0) return
 
-                cancelEnforcementAlarm()
-                countdownTargetElapsedMs = 0L
-
-                if (exclusionPrefs.isExcludedAppActive()) {
-                    updateNotification(countdownTarget = null)
-                    return
-                }
-
-                if (!grayscaleManager.isGrayscaleEnabled()) {
-                    val target = SystemClock.elapsedRealtime() + currentInterval * 60_000L
-                    if (autoRestoreAllowedAt(restoreWallMillis(target))) {
-                        countdownTargetElapsedMs = target
-                        scheduleEnforcementAlarmAtElapsed(this@GrayoutService, target, currentInterval)
-                        updateNotification(countdownTarget = target)
-                    } else {
-                        // Schedule-only restore and the window ends first: off stays off.
-                        updateNotification(countdownTarget = null, waiting = true)
-                    }
-                } else {
-                    updateNotification(countdownTarget = null)
-                }
+                val pass = observerPass()
+                if (isRepeatObserverPass(lastObserverPass, pass)) return
+                handleGrayscaleChange(pass)
+                // Read the alarm again: this pass has just changed it.
+                lastObserverPass = pass.copy(alarmGeneration = enforcementAlarmState().generation())
             }
+        }
+    }
+
+    private val usageListener = AppOpsManager.OnOpChangedListener { op, pkg ->
+        if (op == AppOpsManager.OPSTR_GET_USAGE_STATS && pkg == packageName) {
+            handler.post { detector.refresh() }
+        }
+    }
+
+    private fun observerPass() = ObserverPass(
+        interval = currentInterval,
+        excludedAppActive = exclusionPrefs.isExcludedAppActive(),
+        grayscaleOn = grayscaleManager.isGrayscaleEnabled(),
+        alarmGeneration = enforcementAlarmState().generation(),
+        atElapsedMs = SystemClock.elapsedRealtime(),
+    )
+
+    private fun handleGrayscaleChange(pass: ObserverPass) {
+        val wantsRestore = !pass.excludedAppActive && !pass.grayscaleOn
+        val saved = enforcementAlarmState().deadline(bootCount(), pass.interval)
+        val target = observerRestoreTarget(saved, pass.atElapsedMs, pass.interval)
+        if (wantsRestore && autoRestoreAllowedAt(restoreWallMillis(target))) {
+            // Replaces any earlier countdown in one durable step, so no cancel first.
+            countdownTargetElapsedMs = target
+            scheduleEnforcementAlarmAtElapsed(this, target, pass.interval)
+            updateNotification(countdownTarget = target)
+        } else {
+            cancelEnforcementAlarm()
+            countdownTargetElapsedMs = 0L
+            // Waiting: schedule-only restore and the window ends first, so off stays off.
+            updateNotification(countdownTarget = null, waiting = wantsRestore)
         }
     }
 
@@ -93,20 +123,21 @@ class GrayoutService : Service() {
                     isScreenInteractive = true
                     if (exclusionPrefs.getExcludedCount() > 0) detector.start()
                 }
+                Intent.ACTION_USER_PRESENT -> detector.refresh()
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenInteractive = false
                     // Wake gray, never into colour: if a live exclusion session is
                     // suppressing a previously-on grayscale, re-assert it now and reset
                     // the FSM so it re-enters cleanly on the next screen-on.
                     preGrayOnScreenOff(exclusionPrefs, grayscaleManager)
-                    detector.stop()
+                    detector.stop(rememberPackage = true)
                 }
             }
         }
     }
 
     // An uninstalled excluded app can't be unticked in the picker (it has no row), and
-    // its stale entry would keep this service and the 1 s detector alive for nothing.
+    // its stale entry would keep this service and the detector alive for nothing.
     // FULLY_REMOVED fires on a real uninstall only, never on an update.
     private val packageRemovedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -132,6 +163,7 @@ class GrayoutService : Service() {
             GrayscaleManager.DALTONIZER_MODE_URI, false, grayscaleObserver
         )
 
+        val keyguard = getSystemService(KeyguardManager::class.java)
         detector = ForegroundAppDetector(
             provider = UsageStatsForegroundProvider(this),
             exclusionPrefs = exclusionPrefs,
@@ -144,8 +176,21 @@ class GrayoutService : Service() {
             onExclusionEnded = { handler.post { handleExclusionEnded() } },
             scope = detectorScope,
             isScreenOn = { isScreenInteractive },
+            isKeyguardLocked = { keyguard.isKeyguardLocked },
             hasUsageAccess = { UsageAccess.isGranted(this) },
+            elapsedMs = SystemClock::elapsedRealtime,
+            resolveLauncher = {
+                val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                home.resolveActivity(packageManager)?.packageName
+            },
         )
+        try {
+            getSystemService(AppOpsManager::class.java).startWatchingMode(
+                AppOpsManager.OPSTR_GET_USAGE_STATS, packageName, usageListener,
+            )
+        } catch (_: SecurityException) {
+            // The detector also rechecks access periodically.
+        }
 
         isScreenInteractive = getSystemService(PowerManager::class.java).isInteractive
         ContextCompat.registerReceiver(
@@ -154,6 +199,7 @@ class GrayoutService : Service() {
             IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
@@ -168,7 +214,7 @@ class GrayoutService : Service() {
         // A sticky restart, boot, tile or schedule start can bring the service back
         // without MainActivity, e.g. after Android 12 kills the app for revoking
         // exact alarms and drops its schedule alarms. Rebuild them here too.
-        (application as GrayoutApp).recoverScheduleAlarms()
+        (application as GrayoutApp).recoverScheduleAlarmsOnce()
 
         _isRunning.value = true
     }
@@ -188,6 +234,11 @@ class GrayoutService : Service() {
             )
             hasReceivedStartCommand = true
             currentInterval = interval
+
+            when (intent?.action) {
+                ACTION_RESTORE_NOW -> restoreNow(interval)
+                ACTION_EXTEND_COLOR -> extendCountdown(interval)
+            }
 
             // Catches uninstalls that happened while this service wasn't running.
             exclusionPrefs.removeUninstalledPackages(::isInstalled)
@@ -211,7 +262,7 @@ class GrayoutService : Service() {
                 cancelEnforcementAlarm()
                 countdownTargetElapsedMs = 0L
                 startForeground(NOTIFICATION_ID, buildNotification(0, exclusionOnly = true))
-                if (isScreenInteractive) detector.start() else detector.stop()
+                if (isScreenInteractive) detector.start() else detector.stop(rememberPackage = true)
                 return START_STICKY
             }
 
@@ -266,8 +317,34 @@ class GrayoutService : Service() {
                 }
             }
 
-            if (excludedCount > 0 && isScreenInteractive) detector.start() else detector.stop()
+            if (excludedCount > 0 && isScreenInteractive) detector.start()
+            else detector.stop(rememberPackage = excludedCount > 0)
             return START_STICKY
+        }
+    }
+
+    /** A tap can arrive after its countdown ended, so both actions need a live one. */
+    private fun restoreNow(interval: Int) {
+        if (enforcementAlarmState().deadline(bootCount(), interval) == null) return
+        val inKeptApp = exclusionPrefs.isExcludedAppActive()
+        // The kept app stays in color; gray comes back when the user leaves it.
+        if (inKeptApp) exclusionPrefs.setWasGrayscaleOnBeforeExclusion(true)
+        if (inKeptApp || grayscaleManager.setGrayscale(true)) {
+            cancelEnforcementAlarm()
+            countdownTargetElapsedMs = 0L
+        } else {
+            // The receiver retries the write and says so when the permission is gone.
+            scheduleEnforcementAlarmAtElapsed(this, SystemClock.elapsedRealtime(), interval)
+        }
+    }
+
+    /** Moves the saved deadline; the rest of onStartCommand re-reads it, re-arms and updates the notification. */
+    private fun extendCountdown(interval: Int) {
+        val saved = enforcementAlarmState().deadline(bootCount(), interval) ?: return
+        val extended = maxOf(saved, SystemClock.elapsedRealtime()) + EXTEND_COLOR_MS
+        // Past the end of a schedule-only window there would be no restore at all, so keep the current one.
+        if (autoRestoreAllowedAt(restoreWallMillis(extended))) {
+            scheduleEnforcementAlarmAtElapsed(this, extended, interval)
         }
     }
 
@@ -303,11 +380,18 @@ class GrayoutService : Service() {
     override fun onDestroy() {
         _isRunning.value = false
         contentResolver.unregisterContentObserver(grayscaleObserver)
+        // A pass already queued on the observer thread must not arm an alarm or post a
+        // notification for a dead service; interval 0 makes it a no-op.
+        synchronized(GrayscaleStateLock) {
+            currentInterval = 0
+            countdownTargetElapsedMs = 0L
+        }
+        observerThread.quitSafely()
         detector.stop()
         detectorScope.cancel()
+        getSystemService(AppOpsManager::class.java).stopWatchingMode(usageListener)
         unregisterReceiver(screenReceiver)
         unregisterReceiver(packageRemovedReceiver)
-        countdownTargetElapsedMs = 0L
         super.onDestroy()
     }
 
@@ -346,10 +430,19 @@ class GrayoutService : Service() {
             .setOngoing(true)
 
         if (countdownTarget != null && countdownTarget > SystemClock.elapsedRealtime()) {
+            val targetWall = restoreWallMillis(countdownTarget)
             val targetTime = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
-                .format(java.util.Date(System.currentTimeMillis() + countdownTarget - SystemClock.elapsedRealtime()))
+                .format(java.util.Date(targetWall))
+            // The system draws the running countdown, so it costs the app no updates.
             builder.setContentText("Grayscale comes back around $targetTime")
-                .setShowWhen(false)
+                .setWhen(targetWall)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+                .addAction(0, "Turn on now", serviceAction(ACTION_RESTORE_NOW))
+            if (autoRestoreAllowedAt(targetWall + EXTEND_COLOR_MS)) {
+                builder.addAction(0, "5 more min", serviceAction(ACTION_EXTEND_COLOR))
+            }
         } else if (waiting) {
             builder.setContentText(
                 if (hasScheduleCoverage()) "Grayscale comes back with the next schedule"
@@ -368,6 +461,10 @@ class GrayoutService : Service() {
 
         return builder.build()
     }
+
+    private fun serviceAction(action: String): PendingIntent = PendingIntent.getForegroundService(
+        this, 0, Intent(this, GrayoutService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
+    )
 
     private fun updateNotification(countdownTarget: Long?, waiting: Boolean = false) {
         val manager = getSystemService(NotificationManager::class.java)
@@ -415,18 +512,59 @@ class GrayoutService : Service() {
          */
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+        private val _restoreAtElapsed = MutableStateFlow<Long?>(null)
+
+        /** Elapsed-realtime moment automatic restore turns grayscale back on, or null with no countdown. */
+        val restoreAtElapsed: StateFlow<Long?> = _restoreAtElapsed.asStateFlow()
+
         const val CHANNEL_ID = "grayout_service"
         const val NOTIFICATION_ID = 1
         const val EXTRA_INTERVAL = "enforcement_interval_minutes"
         // Only UI/tile intents carry an interval. Other starts read the saved one,
         // so they can't reset a surviving countdown on the first service command.
         const val EXTRA_USER_INTERVAL_CHANGE = "user_interval_change"
+        private const val ACTION_RESTORE_NOW = "com.princeyadav.grayout.RESTORE_NOW"
+        private const val ACTION_EXTEND_COLOR = "com.princeyadav.grayout.EXTEND_COLOR"
+        private const val EXTEND_COLOR_MS = 5 * 60_000L
         const val ACTION_ENFORCEMENT_TICK = "com.princeyadav.grayout.ENFORCEMENT_TICK"
         // internal so EnforcementAlarmReceiver (via scheduleEnforcementAlarm) can
         // reschedule a retry on the same PendingIntent after a failed tick.
         internal const val ENFORCEMENT_ALARM_REQUEST_CODE = 2001
     }
 }
+
+/** The inputs of one settings-observer pass, and the countdown that was armed when it ended. */
+internal data class ObserverPass(
+    val interval: Int,
+    val excludedAppActive: Boolean,
+    val grayscaleOn: Boolean,
+    val alarmGeneration: String?,
+    val atElapsedMs: Long,
+)
+
+/**
+ * Whether [current] is the second callback of a toggle that [last] already handled. One toggle
+ * writes up to two settings and each write calls the observer, but [GrayscaleStateLock] is held
+ * across both writes, so the first pass already acts on the final state.
+ *
+ * The first callback is never delayed: waiting for a pair would leave a moment where grayscale
+ * is off with no alarm, and a process death there could lose the restore. Any difference in
+ * state or in the armed countdown runs a full pass, and so does the same state seen later,
+ * which restarts the countdown as before.
+ */
+internal fun isRepeatObserverPass(last: ObserverPass?, current: ObserverPass): Boolean =
+    last != null && current.atElapsedMs - last.atElapsedMs < OBSERVER_REPEAT_MS &&
+        current == last.copy(atElapsedMs = current.atElapsedMs)
+
+private const val OBSERVER_REPEAT_MS = 1_000L
+
+/**
+ * When a restore should land after the observer saw grayscale off. A [savedDeadline] that is
+ * already due is a retry of a failed enable. That enable may have changed the mode, which
+ * calls the observer too, so the retry must not be pushed back by a whole interval.
+ */
+internal fun observerRestoreTarget(savedDeadline: Long?, nowElapsedMs: Long, intervalMinutes: Int): Long =
+    savedDeadline?.takeIf { it <= nowElapsedMs } ?: (nowElapsedMs + intervalMinutes * 60_000L)
 
 /**
  * Whether a closing excluded app should re-apply grayscale immediately.

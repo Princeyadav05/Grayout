@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.PowerManager
 import android.util.Log
+import com.princeyadav.grayout.data.AppIconCache
 import com.princeyadav.grayout.data.GrayoutDatabase
 import com.princeyadav.grayout.data.ScheduleRepository
 import com.princeyadav.grayout.model.AppInfo
@@ -15,15 +16,18 @@ import com.princeyadav.grayout.service.reconcileExclusionOnStart
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class GrayoutApp : Application() {
-    // Last launchable-app list (exclusion flags unset), so the exclusion screen reopens
-    // instantly while it refreshes. The foreground service keeps this process alive for
-    // hours, long enough for PackageManager's own label and icon caches to be collected.
+    // Last launchable-app list (names only, exclusion flags unset), so the exclusion screen
+    // reopens instantly while it refreshes. The foreground service keeps this process alive
+    // for hours, long enough for PackageManager's own label cache to be collected.
     @Volatile
     internal var installedApps: List<AppInfo>? = null
+
+    internal val appIcons by lazy { AppIconCache(this) }
 
     // A launcher activity may finish while recovery waits for Room or the shared
     // schedule mutex. Keep that work alive for the lifetime of the process.
@@ -35,8 +39,17 @@ class GrayoutApp : Application() {
         },
     )
 
+    private var scheduleRecovery: Job? = null
+
+    /** For the service, which often starts right after the activity: skips work already done or running. */
+    internal fun recoverScheduleAlarmsOnce() {
+        // isCancelled is also true for a recovery that failed, so that one is retried.
+        if (scheduleRecovery?.isCancelled != false) recoverScheduleAlarms()
+    }
+
+    /** Main thread only. */
     internal fun recoverScheduleAlarms() {
-        scheduleRecoveryScope.launch {
+        scheduleRecovery = scheduleRecoveryScope.launch {
             // Force-stop removes OS alarms but leaves enabled schedules and their
             // last boundary on disk. Rebuild without replaying an active start
             // over a manual color choice in the same schedule window.

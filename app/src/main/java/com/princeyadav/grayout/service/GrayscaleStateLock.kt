@@ -7,6 +7,7 @@ package com.princeyadav.grayout.service
  * still let an exit restore a state captured before a schedule boundary.
  *
  * Keep UsageStats queries and suspending work outside this lock. Android settings
- * observers post callbacks to Main; no operation here waits for those callbacks.
+ * observers post callbacks to other threads (the activity's to Main, the service's to
+ * its observer thread); no operation here waits for those callbacks.
  */
 internal object GrayscaleStateLock

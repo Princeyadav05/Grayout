@@ -16,6 +16,7 @@ import com.princeyadav.grayout.service.EnforcementPrefs
 import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayscaleController
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Clock
 import java.time.Duration
 import java.time.format.TextStyle
@@ -47,10 +49,15 @@ class HomeViewModel(
     private val is24HourFormat: () -> Boolean = { false },
     private val notificationsAllowed: () -> Boolean = { true },
     private val onRestoreSettingsChanged: () -> Unit = {},
+    /** Elapsed-realtime moment automatic restore turns grayscale back on, or null with no countdown. */
+    val restoreAtElapsed: StateFlow<Long?> = MutableStateFlow(null),
 ) : ViewModel() {
 
     private val _isGrayscaleOn = MutableStateFlow(false)
     val isGrayscaleOn: StateFlow<Boolean> = _isGrayscaleOn.asStateFlow()
+
+    /** The state of the last tap while a write is still running, else null. Main thread only. */
+    private var requestedGrayscale: Boolean? = null
 
     private val _enforcementInterval = MutableStateFlow(0)
     val enforcementInterval: StateFlow<Int> = _enforcementInterval.asStateFlow()
@@ -99,6 +106,9 @@ class HomeViewModel(
     }
 
     fun refreshGrayscaleStateFromSystem() {
+        // Mid-write the system can still hold the old state, which would flick the switch
+        // back. The write ends with its own refresh, so an outside change is not lost.
+        if (requestedGrayscale != null) return
         _isGrayscaleOn.value = grayscaleManager.isGrayscaleEnabled()
         // Something else (a schedule, a restore tick, the tile) reached the failed target.
         if (_toggleFailedTarget.value == _isGrayscaleOn.value) _toggleFailedTarget.value = null
@@ -114,21 +124,27 @@ class HomeViewModel(
     /** The setup guide's "Try grayscale": turn it on, even if a toggle already did. */
     fun turnGrayscaleOn() = setGrayscaleTo(true)
 
+    /** Shows [newValue] at once, then writes it. Taps during a write leave only the last one to do. */
     private fun setGrayscaleTo(newValue: Boolean) {
-        viewModelScope.launch(ioDispatcher) {
-            val success = grayscaleManager.setGrayscale(newValue)
-            if (!success) {
-                if (grayscaleManager.canWriteSecureSettings()) {
-                    _toggleFailedTarget.value = newValue
-                } else {
-                    _toggleFailedTarget.value = null
-                    _setupRequests.tryEmit(Unit)
-                }
-                _isGrayscaleOn.value = grayscaleManager.isGrayscaleEnabled()
-                return@launch
+        _isGrayscaleOn.value = newValue
+        val isWriting = requestedGrayscale != null
+        requestedGrayscale = newValue
+        if (isWriting) return
+        viewModelScope.launch {
+            // The switch already shows the last tap, so leaving Home must not drop its write.
+            withContext(NonCancellable) {
+                var target: Boolean
+                var success: Boolean
+                do {
+                    target = requestedGrayscale == true
+                    success = withContext(ioDispatcher) { grayscaleManager.setGrayscale(target) }
+                } while (requestedGrayscale != target)
+                requestedGrayscale = null
+                val needsSetup = !success && !grayscaleManager.canWriteSecureSettings()
+                _toggleFailedTarget.value = target.takeIf { !success && !needsSetup }
+                if (needsSetup) _setupRequests.tryEmit(Unit)
+                refreshGrayscaleStateFromSystem()
             }
-            _toggleFailedTarget.value = null
-            _isGrayscaleOn.value = grayscaleManager.isGrayscaleEnabled()
         }
     }
 
@@ -243,6 +259,7 @@ class HomeViewModelFactory(
     private val is24HourFormat: () -> Boolean,
     private val notificationsAllowed: () -> Boolean,
     private val onRestoreSettingsChanged: () -> Unit,
+    private val restoreAtElapsed: StateFlow<Long?>,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -257,6 +274,7 @@ class HomeViewModelFactory(
             is24HourFormat = is24HourFormat,
             notificationsAllowed = notificationsAllowed,
             onRestoreSettingsChanged = onRestoreSettingsChanged,
+            restoreAtElapsed = restoreAtElapsed,
         ) as T
     }
 }

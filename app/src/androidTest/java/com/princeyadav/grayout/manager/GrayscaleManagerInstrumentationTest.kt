@@ -225,12 +225,12 @@ class GrayscaleManagerInstrumentationTest {
     }
 
     @Test
-    fun disableRestoresDisabledCorrectionAfterModeWritesPreventedActivation() {
+    fun disableRestoresDisabledCorrectionAfterFlagWritesPreventedActivation() {
         assertFailedActivationRestoresDisabledBaseline(12)
     }
 
     @Test
-    fun disableRestoresNeutralOffAfterModeWritesPreventedActivation() {
+    fun disableRestoresNeutralOffAfterFlagWritesPreventedActivation() {
         assertFailedActivationRestoresDisabledBaseline(-1)
     }
 
@@ -257,12 +257,12 @@ class GrayscaleManagerInstrumentationTest {
     fun failedActivationRecoveryRetainsEvidenceUntilRestoreSucceeds() {
         failActivationFromDisabledBaseline(12)
         val unreliableManager = GrayscaleManager(context) { resolver, key, value ->
-            if (key == ENABLED) true else Settings.Secure.putInt(resolver, key, value)
+            if (key == MODE) true else Settings.Secure.putInt(resolver, key, value)
         }
 
         assertFalse(unreliableManager.setGrayscale(false))
-        assertEquals(1, read(ENABLED, -1))
-        assertEquals(12, read(MODE, -999))
+        assertEquals(0, read(ENABLED, -1))
+        assertEquals(0, read(MODE, -999))
         assertTrue(GrayscaleManager(context).setGrayscale(false))
         assertEquals(0, read(ENABLED, -1))
         assertEquals(12, read(MODE, -999))
@@ -299,12 +299,13 @@ class GrayscaleManagerInstrumentationTest {
     private fun failActivationFromDisabledBaseline(mode: Int) {
         writeDaltonizer(0, mode)
         val unreliableManager = GrayscaleManager(context) { resolver, key, value ->
-            if (key == MODE && value == 0) true
+            if (key == ENABLED) true
             else Settings.Secure.putInt(resolver, key, value)
         }
         assertFalse(unreliableManager.setGrayscale(true))
-        assertEquals(1, read(ENABLED, -1))
-        assertEquals(mode, read(MODE, -999))
+        // Mode goes first, so the lost flag leaves the display in color, not in a correction.
+        assertEquals(0, read(ENABLED, -1))
+        assertEquals(0, read(MODE, -999))
     }
 
     @Test

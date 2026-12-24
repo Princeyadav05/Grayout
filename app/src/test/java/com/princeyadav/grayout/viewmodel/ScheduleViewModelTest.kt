@@ -1,5 +1,6 @@
 package com.princeyadav.grayout.viewmodel
 
+import com.princeyadav.grayout.data.ScheduleDao
 import com.princeyadav.grayout.data.ScheduleRepository
 import com.princeyadav.grayout.fakes.FakeScheduleAlarmManager
 import com.princeyadav.grayout.fakes.FakeScheduleDao
@@ -45,7 +46,7 @@ class ScheduleViewModelTest {
     @Before
     fun setUp() {
         dao = FakeScheduleDao()
-        repository = ScheduleRepository(dao)
+        repository = ScheduleRepository(dao, dispatcherRule.dispatcher)
         alarm = FakeScheduleAlarmManager()
     }
 
@@ -162,6 +163,95 @@ class ScheduleViewModelTest {
     }
 
     @Test
+    fun `toggle is visible while validation waits and a second tap on the stale row wins`() = runTest {
+        val id = dao.insert(makeSchedule(isEnabled = false))
+        val row = dao.getById(id)!!
+        val gate = CompletableDeferred<Unit>()
+        val slowDao = object : ScheduleDao by dao {
+            override suspend fun getEnabledSchedules(): List<Schedule> {
+                gate.await()
+                return dao.getEnabledSchedules()
+            }
+        }
+        repository = ScheduleRepository(slowDao, dispatcherRule.dispatcher)
+        val viewModel = vm()
+        backgroundScope.launch { viewModel.schedules.collect {} }
+        runCurrent()
+        viewModel.toggleEnabled(row)
+        runCurrent()
+        val optimistic = viewModel.schedules.value.single().isEnabled
+        val stored = dao.getById(id)!!.isEnabled
+        viewModel.toggleEnabled(row)
+        runCurrent()
+        val reversed = viewModel.schedules.value.single().isEnabled
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(optimistic)
+        assertFalse(stored)
+        assertFalse(reversed)
+        assertEquals(listOf("invalidate", "reschedule"), alarm.calls)
+        assertFalse(dao.getById(id)!!.isEnabled)
+        assertFalse(viewModel.schedules.value.single().isEnabled)
+        assertEquals(null, viewModel.enableError.value)
+    }
+
+    @Test
+    fun `two concurrent enables cannot both pass an overlap check`() = runTest {
+        val a = dao.insert(makeSchedule(name = "First", isEnabled = false))
+        val b = dao.insert(makeSchedule(name = "Second", isEnabled = false))
+        val gate = CompletableDeferred<Unit>()
+        val slowDao = object : ScheduleDao by dao {
+            override suspend fun getEnabledSchedules(): List<Schedule> {
+                val snapshot = dao.getEnabledSchedules()
+                gate.await()
+                return snapshot
+            }
+        }
+        repository = ScheduleRepository(slowDao, dispatcherRule.dispatcher)
+        val viewModel = vm()
+        backgroundScope.launch { viewModel.schedules.collect {} }
+        runCurrent()
+        viewModel.toggleEnabled(dao.getById(a)!!)
+        viewModel.toggleEnabled(dao.getById(b)!!)
+        runCurrent()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(a), dao.getEnabledSchedules().map { it.id })
+        assertFalse(viewModel.schedules.value.last().isEnabled)
+        assertEquals(b to "Overlaps with \"First\"", viewModel.enableError.value)
+    }
+
+    @Test
+    fun `failed write rolls back the switch and the next tap retries`() = runTest {
+        val id = dao.insert(makeSchedule())
+        val row = dao.getById(id)!!
+        var fail = true
+        val failingDao = object : ScheduleDao by dao {
+            override suspend fun setEnabled(id: Long, enabled: Boolean) {
+                if (fail) error("Write failed")
+                dao.setEnabled(id, enabled)
+            }
+        }
+        repository = ScheduleRepository(failingDao, dispatcherRule.dispatcher)
+        val viewModel = vm()
+        backgroundScope.launch { viewModel.schedules.collect {} }
+        runCurrent()
+        viewModel.toggleEnabled(row)
+        advanceUntilIdle()
+        assertTrue(viewModel.schedules.value.single().isEnabled)
+        assertEquals(id to "Couldn't change this schedule. Try again.", viewModel.enableError.value)
+        assertEquals("coverage is rebuilt after the failed write", listOf("invalidate", "reschedule"), alarm.calls)
+
+        fail = false
+        viewModel.toggleEnabled(row)
+        advanceUntilIdle()
+        assertFalse(viewModel.schedules.value.single().isEnabled)
+        assertEquals(null, viewModel.enableError.value)
+    }
+
+    @Test
     fun `toggleEnabled flips state and triggers alarm manager reschedule`() = runTest {
         val id = dao.insert(
             makeSchedule(
@@ -269,7 +359,7 @@ class ScheduleViewModelTest {
         val id = dao.insert(makeSchedule(daysOfWeek = "MON", startHour = 9, endHour = 10))
         val start = fixedDateTime(DayOfWeek.MONDAY, 8, 59)
         var queryCount = 0
-        val countingDao = object : com.princeyadav.grayout.data.ScheduleDao by dao {
+        val countingDao = object : ScheduleDao by dao {
             override fun getAllSchedules() = kotlinx.coroutines.flow.flow {
                 queryCount++
                 dao.getAllSchedules().collect { emit(it) }
@@ -435,7 +525,7 @@ class ScheduleViewModelTest {
         val start = Instant.parse("2026-04-13T08:59:00Z")
         var zone: ZoneId = ZoneOffset.UTC
         var subscriptions = 0
-        val countingDao = object : com.princeyadav.grayout.data.ScheduleDao by dao {
+        val countingDao = object : ScheduleDao by dao {
             override fun getAllSchedules() = kotlinx.coroutines.flow.flow {
                 subscriptions++
                 dao.getAllSchedules().collect { emit(it) }

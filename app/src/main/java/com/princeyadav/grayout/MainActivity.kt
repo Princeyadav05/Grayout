@@ -22,17 +22,21 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.princeyadav.grayout.scheduling.startForegroundServiceSafely
 import com.princeyadav.grayout.service.EnforcementPrefs
 import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayscaleManager
 import com.princeyadav.grayout.service.GrayoutService
+import com.princeyadav.grayout.service.shouldServiceRun
 import com.princeyadav.grayout.ui.components.BottomNavBar
 import com.princeyadav.grayout.ui.navigation.GrayoutNavGraph
 import com.princeyadav.grayout.ui.navigation.Routes
@@ -80,6 +84,7 @@ class MainActivity : ComponentActivity() {
             },
             ioDispatcher = Dispatchers.IO,
             serviceRunning = GrayoutService.isRunning,
+            restoreAtElapsed = GrayoutService.restoreAtElapsed,
             onEnforcementIntervalChanged = { interval ->
                 applicationContext.startForegroundService(
                     Intent(applicationContext, GrayoutService::class.java)
@@ -103,6 +108,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var backgroundWorkStarted = false
+
     private var isBatteryUnrestricted by mutableStateOf(false)
 
     private fun refreshSystemChecks() {
@@ -118,16 +125,25 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Bg.toArgb()),
         )
 
-        // Notifications are asked for in context (first time automatic restore is turned on), not here.
-        startForegroundService(Intent(this, GrayoutService::class.java))
-
-        (application as GrayoutApp).recoverScheduleAlarms()
-
         setContent {
+            // The service and alarm recovery share the main thread and disk with the first
+            // frame, so they start right after it is drawn. No frame comes when the launch
+            // stops first (screen off, another app on top); onStop starts them then.
+            LaunchedEffect(Unit) {
+                withFrameNanos {}
+                startBackgroundWork()
+            }
             GrayoutTheme {
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route
+
+                LaunchedEffect(Unit) {
+                    // Not on recreation: the restored back stack already has the list.
+                    if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_OPEN_KEPT_IN_COLOR, false)) {
+                        navController.navigate(Routes.EXCLUSION_LIST)
+                    }
+                }
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
@@ -164,6 +180,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun startBackgroundWork() {
+        if (backgroundWorkStarted) return
+        backgroundWorkStarted = true
+        // With restore off and no app kept in color, the service would only start to stop itself.
+        if (shouldServiceRun(enforcementPrefs.getInterval(), exclusionPrefs.getExcludedCount())) {
+            // Notifications are asked for in context (first time automatic restore is turned on), not here.
+            startForegroundServiceSafely(Intent(this, GrayoutService::class.java))
+        }
+        (application as GrayoutApp).recoverScheduleAlarms()
+    }
+
     override fun onStart() {
         super.onStart()
         contentResolver.registerContentObserver(
@@ -185,6 +212,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        startBackgroundWork()
         contentResolver.unregisterContentObserver(grayscaleObserver)
+    }
+
+    private companion object {
+        /** Set by the "Kept in color" launcher shortcut in res/xml/shortcuts.xml. */
+        const val EXTRA_OPEN_KEPT_IN_COLOR = "open_kept_in_color"
     }
 }

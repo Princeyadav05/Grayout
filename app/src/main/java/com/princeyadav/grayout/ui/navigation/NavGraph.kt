@@ -10,6 +10,9 @@ import android.os.Build
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +53,7 @@ import com.princeyadav.grayout.ui.screens.HomeScreen
 import com.princeyadav.grayout.ui.screens.ScheduleEditorScreen
 import com.princeyadav.grayout.ui.screens.ScheduleListScreen
 import com.princeyadav.grayout.ui.screens.SettingsScreen
+import com.princeyadav.grayout.ui.theme.GrayoutMotion
 import com.princeyadav.grayout.viewmodel.ExclusionViewModel
 import com.princeyadav.grayout.viewmodel.ExclusionViewModelFactory
 import com.princeyadav.grayout.viewmodel.HomeViewModel
@@ -116,6 +120,8 @@ private fun openUsageAccessSettings(context: Context) {
     }
 }
 
+private val screenFade = tween<Float>(GrayoutMotion.Screen, easing = GrayoutMotion.Easing)
+
 object Routes {
     const val HOME = "home"
     const val SCHEDULES = "schedules"
@@ -137,6 +143,9 @@ fun GrayoutNavGraph(
         navController = navController,
         startDestination = Routes.HOME,
         modifier = modifier,
+        // Navigation's own default is a 700 ms fade. Pop transitions default to these too.
+        enterTransition = { fadeIn(screenFade) },
+        exitTransition = { fadeOut(screenFade) },
     ) {
         composable(Routes.HOME) {
             val context = LocalContext.current
@@ -175,6 +184,7 @@ fun GrayoutNavGraph(
             val toggleFailedTarget by homeViewModel.toggleFailedTarget.collectAsStateWithLifecycle()
             var showSetup by remember { mutableStateOf(false) }
             val showNotificationPrompt by homeViewModel.showNotificationPrompt.collectAsStateWithLifecycle()
+            val restoreAtElapsed by homeViewModel.restoreAtElapsed.collectAsStateWithLifecycle()
             val onlyDuringSchedules by homeViewModel.onlyDuringSchedules.collectAsStateWithLifecycle()
             val notificationPermission = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission(),
@@ -214,6 +224,7 @@ fun GrayoutNavGraph(
                 onShowSetup = { showSetup = true },
                 onRetryToggle = homeViewModel::retryFailedToggle,
                 onFixUsageAccess = { openUsageAccessSettings(context) },
+                restoreAtElapsed = restoreAtElapsed,
                 onlyDuringSchedules = onlyDuringSchedules,
                 onOnlyDuringSchedulesChange = homeViewModel::setOnlyDuringSchedules,
                 showNotificationPrompt = showNotificationPrompt,
@@ -427,17 +438,12 @@ fun GrayoutNavGraph(
                     },
                     loadApps = { loadInstalledApps(app).also { app.installedApps = it } },
                     ioDispatcher = kotlinx.coroutines.Dispatchers.IO,
-                    initialApps = app.installedApps.orEmpty(),
+                    initialApps = app.installedApps,
                 )
             )
 
-            val excludedApps by viewModel.excludedApps.collectAsStateWithLifecycle(emptyList())
-            val allOtherApps by viewModel.allOtherApps.collectAsStateWithLifecycle(emptyList())
-            val categoryApps by viewModel.filteredApps.collectAsStateWithLifecycle()
-            val categoryCounts by viewModel.categoryCounts.collectAsStateWithLifecycle()
-            val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
+            val state by viewModel.state.collectAsStateWithLifecycle()
             val pendingUndo by viewModel.pendingUndo.collectAsStateWithLifecycle()
-            val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
             val isUsageAccessGranted by viewModel.isUsageAccessGranted.collectAsStateWithLifecycle()
 
             LaunchedEffect(lifecycleOwner) {
@@ -447,13 +453,9 @@ fun GrayoutNavGraph(
             }
 
             ExclusionListScreen(
-                excludedApps = excludedApps,
-                allOtherApps = allOtherApps,
-                categoryApps = categoryApps,
-                categoryCounts = categoryCounts,
-                selectedCategory = selectedCategory,
+                state = state,
+                icons = app.appIcons,
                 pendingUndo = pendingUndo,
-                searchQuery = searchQuery,
                 isUsageAccessGranted = isUsageAccessGranted,
                 onToggle = viewModel::toggleExclusion,
                 onSelectCategory = viewModel::selectCategory,

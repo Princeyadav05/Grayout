@@ -58,6 +58,10 @@ android {
     buildFeatures {
         compose = true
     }
+    androidResources {
+        // The app is English only, so library strings in other languages are dead weight.
+        localeFilters += "en"
+    }
 }
 
 // CI sets RELEASE_VERSION to the pushed tag. Refuse to build a release whose tag does not

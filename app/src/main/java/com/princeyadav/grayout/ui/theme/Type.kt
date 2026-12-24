@@ -11,7 +11,6 @@ import com.princeyadav.grayout.R
 
 val GeistFamily = FontFamily(
     Font(R.font.geist_regular, FontWeight.Normal),
-    Font(R.font.geist_medium, FontWeight.Medium),
     Font(R.font.geist_semibold, FontWeight.SemiBold),
     Font(R.font.geist_bold, FontWeight.Bold),
     Font(R.font.geist_extrabold, FontWeight.ExtraBold),
