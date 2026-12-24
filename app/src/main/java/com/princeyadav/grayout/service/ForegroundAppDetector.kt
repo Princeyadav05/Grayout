@@ -2,9 +2,10 @@ package com.princeyadav.grayout.service
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 const val POLL_INTERVAL_MS = 1_000L
 private const val ACCESS_CHECK_MS = 5_000L
@@ -15,14 +16,22 @@ private const val COVERING_RECHECK_MS = 300L
  * Don't poll at 4 Hz indefinitely on an idle launcher. At 600 ms a minute
  * costs at most 100 usage queries + 12 access checks after the burst, vs
  * 60 queries + 60 access checks with an empty window in the old loop.
+ *
+ * [sinceSignalMs] is the time since the user pressed Home or opened recents. The next app
+ * is then only moments away, so look closely for a second.
  */
 internal fun foregroundPollDelayMs(
     sinceChangeMs: Long,
     onLauncher: Boolean,
     inColor: Boolean,
+    sinceSignalMs: Long = Long.MAX_VALUE,
 ): Long = when {
+    sinceSignalMs < 1_000 -> 100
     sinceChangeMs < 2_000 || (onLauncher && sinceChangeMs < 8_000) -> 250
-    onLauncher || inColor -> 600
+    // Leaving a kept app must bring gray back soon, and newer Android versions deliver the
+    // Home signal late. The screen is on here, so 240 short queries a minute are cheap.
+    inColor -> 250
+    onLauncher -> 600
     else -> POLL_INTERVAL_MS
 }
 
@@ -154,10 +163,12 @@ class ForegroundAppDetector(
     private val wallMs: () -> Long = System::currentTimeMillis,
 ) {
     private var loopJob: Job? = null
+    private val switchSignal = Channel<Unit>(Channel.CONFLATED)
 
     // Worker-only state, serialized by tickOnce.
     private var launcher: String? = null
     private var changedAt = 0L
+    private var signalAt: Long? = null
     private var accessGeneration = -1
     private var checkAccessAt = 0L
 
@@ -190,10 +201,17 @@ class ForegroundAppDetector(
             generation
         }
         loopJob = scope.launch {
+            var signalled = false
             while (isActive) {
-                delay(tickOnce(loopGeneration))
+                val waitMs = tickOnce(loopGeneration, signalled)
+                signalled = withTimeoutOrNull(waitMs) { switchSignal.receive() } != null
             }
         }
+    }
+
+    /** The user pressed Home or opened recents: sample now instead of after the current delay. */
+    fun expectSwitch() {
+        switchSignal.trySend(Unit)
     }
 
     /** Interrupt a pending delay without arming a stopped detector. Called on main. */
@@ -224,7 +242,7 @@ class ForegroundAppDetector(
      * across stop/start without holding GrayscaleStateLock during Binder reads.
      */
     @Synchronized
-    internal fun tickOnce(expectedGeneration: Int? = null): Long {
+    internal fun tickOnce(expectedGeneration: Int? = null, switchExpected: Boolean = false): Long {
         val readGeneration: Int
         val checkKeyguard: Boolean
         val lockedSince: Long
@@ -237,6 +255,10 @@ class ForegroundAppDetector(
         }
 
         val now = elapsedMs()
+        if (switchExpected) {
+            signalAt = now
+            changedAt = now
+        }
         // AppOps changes restart the loop. Also recheck periodically if a
         // device drops the callback. Never query usage while access is denied.
         if (accessGeneration != readGeneration || now >= checkAccessAt) {
@@ -277,6 +299,7 @@ class ForegroundAppDetector(
                 sinceChangeMs = now - changedAt,
                 onLauncher = pkg != null && (pkg == launcher || pkg == "com.android.systemui"),
                 inColor = isExcluded,
+                sinceSignalMs = signalAt?.let { now - it } ?: Long.MAX_VALUE,
             )
         }
     }
@@ -300,7 +323,9 @@ class ForegroundAppDetector(
                 applySample(covering, isExcluded)
             }
             coveringApp = covering
-            return foregroundPollDelayMs(now - changedAt, onLauncher = false, inColor = isExcluded)
+            // This query can read a day of history, so an app that stays open here is checked less often.
+            return if (isExcluded && now - changedAt >= 2_000) 600
+            else foregroundPollDelayMs(now - changedAt, onLauncher = false, inColor = isExcluded)
         }
     }
 
