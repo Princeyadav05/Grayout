@@ -14,10 +14,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -62,6 +66,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -121,7 +126,10 @@ fun ExclusionListScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.bg),
+            .background(colors.bg)
+            // Keep the results above the keyboard. [modifier] already leaves room for the navigation bar.
+            .consumeWindowInsets(WindowInsets.navigationBars)
+            .imePadding(),
     ) {
         LazyColumn(
             modifier = Modifier
@@ -159,6 +167,7 @@ fun ExclusionListScreen(
                         text = "Kept in color",
                         style = typography.headingMedium,
                         color = colors.text,
+                        modifier = Modifier.semantics { heading() },
                     )
                 }
 
@@ -325,6 +334,9 @@ fun ExclusionListScreen(
                             .fillMaxWidth()
                             .padding(horizontal = dimens.cardPad, vertical = dimens.cardPad),
                     )
+                    if (selectedCategory != null) {
+                        CategoryHint(Modifier.fillMaxWidth(), TextAlign.Center)
+                    }
                 }
             } else if (selectedCategory != null) {
                 item(key = "header_category") {
@@ -345,15 +357,7 @@ fun ExclusionListScreen(
 
                 appRows("cat_", state.visibleApps, icons, onToggle, paused = !isUsageAccessGranted)
 
-                item(key = "category_hint") {
-                    // Search is ANDed with the chip, so an untagged app is only reachable from All.
-                    Text(
-                        text = "Missing an app? Find it under All.",
-                        style = typography.bodyRegular,
-                        color = colors.textMuted,
-                        modifier = Modifier.padding(top = dimens.tightGap),
-                    )
-                }
+                item(key = "category_hint") { CategoryHint(Modifier.padding(top = dimens.tightGap)) }
             } else {
                 if (state.excludedApps.isNotEmpty()) {
                     item(key = "header_excluded") {
@@ -384,6 +388,18 @@ fun ExclusionListScreen(
                 .padding(horizontal = dimens.screenPad, vertical = dimens.sectionGap),
         ) { data -> UndoSnackbar(data) }
     }
+}
+
+/** Search is ANDed with the chip, so an untagged app is only reachable from All. */
+@Composable
+private fun CategoryHint(modifier: Modifier = Modifier, textAlign: TextAlign = TextAlign.Start) {
+    Text(
+        text = "Missing an app? Find it under All.",
+        style = GrayoutTheme.typography.bodyRegular,
+        color = GrayoutTheme.colors.textMuted,
+        textAlign = textAlign,
+        modifier = modifier,
+    )
 }
 
 /**
@@ -601,7 +617,7 @@ private fun AppRow(
                 contentDescription = "Keep ${app.appName} in color"
                 stateDescription = (if (app.isExcluded) "On" else "Off") + if (paused) ", paused" else ""
             }
-            .padding(vertical = dimens.cardGap),
+            .padding(vertical = dimens.microGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AppIcon(app, icons)
@@ -653,7 +669,7 @@ private fun LoadingRow() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = dimens.cardGap)
+            .padding(vertical = dimens.microGap)
             .height(dimens.minTouch),
         verticalAlignment = Alignment.CenterVertically,
     ) {

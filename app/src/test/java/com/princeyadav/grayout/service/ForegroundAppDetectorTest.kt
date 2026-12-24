@@ -72,9 +72,55 @@ class ForegroundAppDetectorTest {
     fun `fast polling is bounded even on Home and steady apps never wait over a second`() {
         assertEquals(250L, foregroundPollDelayMs(1_999, onLauncher = false, inColor = false))
         assertEquals(1_000L, foregroundPollDelayMs(2_000, onLauncher = false, inColor = false))
-        assertEquals(600L, foregroundPollDelayMs(2_000, onLauncher = false, inColor = true))
+        assertEquals(250L, foregroundPollDelayMs(2_000, onLauncher = false, inColor = true))
         assertEquals(250L, foregroundPollDelayMs(7_999, onLauncher = true, inColor = false))
         assertEquals(600L, foregroundPollDelayMs(8_000, onLauncher = true, inColor = false))
+        assertEquals(100L, foregroundPollDelayMs(5_000, onLauncher = false, inColor = true, sinceSignalMs = 999))
+        assertEquals(250L, foregroundPollDelayMs(5_000, onLauncher = false, inColor = true, sinceSignalMs = 1_000))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a switch signal samples at once and looks closely for one second only`() = runTest {
+        exclusionPrefs.addExcludedPackage("color")
+        grayscale.grayscaleEnabled = true
+        var queries = 0
+        val countingProvider = object : ForegroundAppProvider {
+            override fun currentForegroundPackage(): String? {
+                queries++
+                return provider.foregroundPackage
+            }
+        }
+        val detector = ForegroundAppDetector(
+            countingProvider, exclusionPrefs, enforcementPrefs, grayscale, own, {}, backgroundScope,
+            elapsedMs = { testScheduler.currentTime },
+        )
+        provider.foregroundPackage = "color"
+        detector.start()
+        testScheduler.advanceTimeBy(10_050)
+        assertFalse(grayscale.grayscaleEnabled)
+
+        // Home pressed: the launcher shows up 80 ms later and gray must follow within 100 ms.
+        val before = queries
+        detector.expectSwitch()
+        testScheduler.runCurrent()
+        assertEquals(before + 1, queries)
+        testScheduler.advanceTimeBy(80)
+        provider.foregroundPackage = "other"
+        testScheduler.advanceTimeBy(21)
+        assertTrue(grayscale.grayscaleEnabled)
+
+        // Steady again: one query per second, however many signals came before.
+        testScheduler.advanceTimeBy(10_000)
+        val steady = queries
+        testScheduler.advanceTimeBy(5_000)
+        assertEquals(steady + 5, queries)
+
+        // A signal while stopped must not start sampling.
+        detector.stop()
+        detector.expectSwitch()
+        testScheduler.advanceTimeBy(5_000)
+        assertEquals(steady + 5, queries)
     }
 
     @Test
@@ -91,11 +137,11 @@ class ForegroundAppDetectorTest {
         assertEquals(250L, detector.tickOnce())
         now = 8_000
         assertEquals(600L, detector.tickOnce())
-        provider.foregroundPackage = "color"
+        provider.foregroundPackage = "other"
         assertEquals(250L, detector.tickOnce())
         now = 10_000
         provider.foregroundPackage = null
-        assertEquals(600L, detector.tickOnce())
+        assertEquals(1_000L, detector.tickOnce())
         assertEquals(1, resolutions)
         detector.stop(rememberPackage = true)
         assertEquals(250L, detector.tickOnce())

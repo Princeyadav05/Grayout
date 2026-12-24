@@ -475,5 +475,7 @@ class ExclusionViewModelTest {
         assertEquals(listOf(gallery, photos), visibleApps(apps, "", AppCategory.PHOTOS))
         assertEquals(listOf(photos), visibleApps(apps, "goo", AppCategory.PHOTOS))
         assertEquals(listOf(chrome), visibleApps(apps, "CHR", null))
+        assertEquals(listOf(photos), visibleApps(apps, "goo ", AppCategory.PHOTOS))
+        assertEquals(apps, visibleApps(apps, " ", null))
     }
 }

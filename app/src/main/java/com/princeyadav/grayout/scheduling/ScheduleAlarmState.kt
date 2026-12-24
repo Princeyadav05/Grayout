@@ -2,9 +2,11 @@ package com.princeyadav.grayout.scheduling
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.princeyadav.grayout.logic.TodayState
 import com.princeyadav.grayout.logic.decodeCoverage
 import com.princeyadav.grayout.logic.encodeCoverage
 import com.princeyadav.grayout.logic.isCovered
+import com.princeyadav.grayout.logic.todayState
 import com.princeyadav.grayout.model.Schedule
 import com.princeyadav.grayout.service.EnforcementPrefs
 import java.time.Instant
@@ -104,4 +106,10 @@ internal fun Context.hasScheduleCoverage(): Boolean =
 internal fun Context.inScheduleWindowAt(wallMillis: Long): Boolean {
     val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
     return isCovered(decodeCoverage(prefs.getString(KEY_COVERAGE, null)), Instant.ofEpochMilli(wallMillis), ZoneId.systemDefault())
+}
+
+/** Today's windows without names or colors, so Home can hold the right space until Room has loaded. */
+internal fun Context.coveredToday(): TodayState {
+    val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
+    return todayState(decodeCoverage(prefs.getString(KEY_COVERAGE, null)), Instant.now(), ZoneId.systemDefault())
 }

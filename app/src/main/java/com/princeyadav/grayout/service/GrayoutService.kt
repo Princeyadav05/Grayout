@@ -131,6 +131,9 @@ class GrayoutService : Service() {
                     if (exclusionPrefs.getExcludedCount() > 0) detector.start()
                 }
                 Intent.ACTION_USER_PRESENT -> detector.refresh()
+                // Home, recents and the quick-switch gesture send this before the next app shows.
+                @Suppress("DEPRECATION") // Deprecated for senders; receiving it needs no permission.
+                Intent.ACTION_CLOSE_SYSTEM_DIALOGS -> detector.expectSwitch()
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenInteractive = false
                     // Wake gray, never into colour: if a live exclusion session is
@@ -207,6 +210,8 @@ class GrayoutService : Service() {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
+                @Suppress("DEPRECATION")
+                addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
@@ -252,8 +257,8 @@ class GrayoutService : Service() {
             val excludedCount = exclusionPrefs.getExcludedCount()
             reconcileExclusionOnStart(exclusionPrefs, grayscaleManager, isScreenInteractive)
 
-            // Gray came on while no service was watching, so the break is over.
-            if (isOnColorBreak() && grayscaleManager.isGrayscaleEnabled()) cancelEnforcementAlarm()
+            // Gray came on while no service was watching, so the countdown or break is over.
+            if (enforcementAlarmState().hasRecord() && grayscaleManager.isGrayscaleEnabled()) cancelEnforcementAlarm()
             val onBreak = isOnColorBreak()
             // A new interval applies after the break; the break keeps its own end.
             val intervalChanged = newInterval && !onBreak

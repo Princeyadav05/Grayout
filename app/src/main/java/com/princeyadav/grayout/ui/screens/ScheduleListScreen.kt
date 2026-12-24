@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,7 +58,8 @@ import com.princeyadav.grayout.ui.theme.GrayoutTheme
 
 @Composable
 internal fun ScheduleListScreen(
-    schedules: List<Schedule>,
+    /** Null until the first rows are loaded: the screen then shows only its header. */
+    schedules: List<Schedule>?,
     onAddSchedule: () -> Unit,
     onEditSchedule: (Long) -> Unit,
     onToggleEnabled: (Schedule) -> Unit,
@@ -93,6 +95,7 @@ internal fun ScheduleListScreen(
                     text = "Schedules",
                     style = typography.headingMedium,
                     color = colors.text,
+                    modifier = Modifier.semantics { heading() },
                 )
 
                 Box(
@@ -127,7 +130,7 @@ internal fun ScheduleListScreen(
             Spacer(modifier = Modifier.height(dimens.sectionGap))
         }
 
-        if (schedules.isEmpty()) {
+        if (schedules?.isEmpty() == true) {
             item {
                 GrayoutCard(wash = true) {
                     Column(
@@ -154,7 +157,7 @@ internal fun ScheduleListScreen(
                     }
                 }
             }
-        } else {
+        } else if (schedules != null) {
             if (today != null) {
                 item {
                     TodayCard(today = today, is24Hour = is24Hour, isPermissionGranted = isPermissionGranted)
@@ -210,7 +213,10 @@ private fun TodayCard(today: TodayState, is24Hour: Boolean, isPermissionGranted:
     }
 
     GrayoutCard(
-        modifier = Modifier.clearAndSetSemantics { contentDescription = "Today. $sentence" },
+        modifier = Modifier.clearAndSetSemantics {
+            contentDescription = "Today. $sentence"
+            heading()
+        },
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(dimens.cardPad)) {
             SectionLabel("Today")

@@ -9,7 +9,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.princeyadav.grayout.MainActivity
 import com.princeyadav.grayout.R
-import com.princeyadav.grayout.scheduling.startForegroundServiceSafely
+import com.princeyadav.grayout.scheduling.startServiceIfNeeded
 
 class GrayscaleToggleTile : TileService() {
 
@@ -26,9 +26,10 @@ class GrayscaleToggleTile : TileService() {
         // routes on to ADB setup.
         if (!applyTileTap(GrayscaleManager(this)) { showTile(canWrite = true, isEnabled = it) }) {
             launchSetup()
-        } else if (isOnColorBreak()) {
-            // A break the system left without its service: start it, so the tap ends the break.
-            startForegroundServiceSafely(Intent(this, GrayoutService::class.java))
+        } else if (!GrayoutService.isRunning.value || isOnColorBreak()) {
+            // Only the service arms automatic restore after a switch to color, and ends a break
+            // after a switch to gray.
+            startServiceIfNeeded()
         }
     }
 

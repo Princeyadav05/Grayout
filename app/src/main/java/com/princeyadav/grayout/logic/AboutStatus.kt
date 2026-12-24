@@ -6,20 +6,22 @@ package com.princeyadav.grayout.logic
  * background service is needed only for automatic restore, kept-in-color apps or a running color break
  * ([com.princeyadav.grayout.service.shouldServiceRun]), so "not running" is normal without all three
  * and must not read as grayscale being off. Schedules run on system alarms (AlarmManager), not on the
- * service, so with a schedule enabled the idle line says that instead of "nothing runs".
+ * service, so with a schedule enabled the idle line says that instead of "nothing runs". Until the
+ * schedules are loaded ([isAnyScheduleEnabled] is null) an idle line stops after the grayscale state.
  */
 internal fun aboutStatusLine(
     isGrayscaleOn: Boolean,
     isServiceRunning: Boolean,
     isServiceExpected: Boolean,
-    isAnyScheduleEnabled: Boolean,
+    isAnyScheduleEnabled: Boolean?,
 ): String {
     val grayscale = if (isGrayscaleOn) "Grayscale is on." else "Grayscale is off."
     val service = when {
         isServiceRunning -> "Running in the background."
-        !isServiceExpected && isAnyScheduleEnabled -> "Schedules run on system alarms."
-        !isServiceExpected -> "Nothing runs in the background."
-        else -> "Background work stopped unexpectedly."
+        isServiceExpected -> "Background work stopped unexpectedly."
+        isAnyScheduleEnabled == null -> return grayscale
+        isAnyScheduleEnabled -> "Schedules run on system alarms."
+        else -> "Nothing runs in the background."
     }
     return "$grayscale $service"
 }
