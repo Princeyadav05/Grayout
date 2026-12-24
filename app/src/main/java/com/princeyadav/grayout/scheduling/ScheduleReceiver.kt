@@ -55,14 +55,12 @@ internal fun shouldStartServiceForScheduleEvent(
 ): Boolean = !isStart || shouldServiceRun(persistedInterval, excludedCount)
 
 /**
- * Starts [GrayoutService] when automatic restore is on or an app is kept in color. Some phones
- * kill the service without restarting it, so a grayscale change made outside the app calls this.
+ * Starts [GrayoutService] when automatic restore is on, an app is kept in color or a color break
+ * runs. Some phones kill the service without restarting it, so a grayscale change made outside
+ * the app calls this.
  */
 internal fun Context.startServiceIfNeeded() {
-    val prefs = getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
-    if (shouldServiceRun(EnforcementPrefs(prefs).getInterval(), ExclusionPrefs(prefs).getExcludedCount())) {
-        startForegroundServiceSafely(Intent(this, GrayoutService::class.java))
-    }
+    if (shouldServiceRun()) startForegroundServiceSafely(Intent(this, GrayoutService::class.java))
 }
 
 /**

@@ -24,6 +24,8 @@ import com.princeyadav.grayout.service.GrayscaleManager
 import com.princeyadav.grayout.service.GrayscaleController
 import com.princeyadav.grayout.service.GrayscaleStateLock
 import com.princeyadav.grayout.service.applyScheduleGrayscale
+import com.princeyadav.grayout.service.endColorBreakForSchedule
+import com.princeyadav.grayout.service.isOnColorBreak
 import com.princeyadav.grayout.service.writeRetryDelayMs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
@@ -105,7 +107,8 @@ class ScheduleAlarmManager(
             if (reconciliationState.read() != null) scheduleReconciliationRetry()
             // Clock, zone and update changes can move coverage without any grayscale write.
             val restore = EnforcementPrefs(prefs)
-            if (restore.getInterval() > 0 && restore.isOnlyDuringSchedules()) {
+            // Every countdown names a schedule start that comes first, so it must hear about them too.
+            if (restore.getInterval() > 0 || context.isOnColorBreak()) {
                 context.startForegroundServiceSafely(Intent(context, GrayoutService::class.java))
             }
         }
@@ -185,7 +188,7 @@ class ScheduleAlarmManager(
         keepManualChoice: Boolean,
         owesRetry: Boolean,
     ) {
-        val isCurrentlyInSchedule = synchronized(GrayscaleStateLock) {
+        synchronized(GrayscaleStateLock) {
             // Recheck after acquiring the transition lock. A boundary may have
             // passed while an in-flight detector write held it.
             val reading = currentClock()
@@ -228,14 +231,14 @@ class ScheduleAlarmManager(
                     (registered != null && registered.zoneId != zone.id)
             } while (needsRearm)
             if (activeAtWrite && synchronizes(applyTime, zone)) applyWithRecovery(true, enabledSchedules, staged)
-            activeAtWrite
         }
 
         if (reconciliationState.read() != null) scheduleReconciliationRetry()
 
         val restore = EnforcementPrefs(prefs)
-        // Schedule-only restore must re-check a pending countdown whenever coverage may have changed.
-        if (restore.getInterval() > 0 && (isCurrentlyInSchedule || restore.isOnlyDuringSchedules())) {
+        // Schedule-only restore must re-check a pending countdown whenever coverage may have changed,
+        // and every countdown names a schedule start that comes first.
+        if (restore.getInterval() > 0 || context.isOnColorBreak()) {
             context.startForegroundServiceSafely(Intent(context, GrayoutService::class.java))
         }
     }
@@ -270,9 +273,11 @@ class ScheduleAlarmManager(
     ) {
         val beforeWrite = saveReconciliation(schedules, staged)
         val success = applyActivation(target, armClosingBoundary) {
-            applyScheduleGrayscale(target, ExclusionPrefs(prefs), grayscale) {
-                context.getSystemService(PowerManager::class.java).isInteractive
-            }
+            applyScheduleGrayscale(
+                target, ExclusionPrefs(prefs), grayscale,
+                isScreenOn = { context.getSystemService(PowerManager::class.java).isInteractive },
+                endColorBreak = { endColorBreakForSchedule(context) },
+            )
         }
         if (success) clearReconciliation()
         else saveReconciliation(schedules, beforeWrite)

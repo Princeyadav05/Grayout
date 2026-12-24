@@ -8,6 +8,7 @@ import com.princeyadav.grayout.model.Schedule
 import com.princeyadav.grayout.fakes.FakeGrayscaleController
 import com.princeyadav.grayout.fakes.FakeScheduleDao
 import com.princeyadav.grayout.fakes.FakeSharedPreferences
+import com.princeyadav.grayout.service.ColorEnd
 import com.princeyadav.grayout.service.EnforcementPrefs
 import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.testutil.MainDispatcherRule
@@ -44,6 +45,7 @@ class HomeViewModelTest {
     private val intervalCommands = mutableListOf<Int>()
     private var restoreSettingChanges = 0
     private var iconLoads = 0
+    private val breaks = mutableListOf<Int>()
 
     private fun vm(
         canWrite: Boolean = true,
@@ -69,6 +71,7 @@ class HomeViewModelTest {
             is24HourFormat = is24HourFormat,
             notificationsAllowed = { notificationsAllowed },
             onRestoreSettingsChanged = { restoreSettingChanges++ },
+            startColorBreak = { breaks += it; grayscale.setGrayscale(false) },
         )
     }
 
@@ -262,6 +265,125 @@ class HomeViewModelTest {
         on.setEnforcementInterval(0)
         on.setEnforcementInterval(5)
         assertFalse(on.showNotificationPrompt.value)
+    }
+
+    @Test
+    fun `a color break shows color at once and asks for notifications`() = runTest {
+        grayscale.grayscaleEnabled = true
+        val home = vm(notificationsAllowed = false)
+
+        home.takeColorBreak(15)
+        assertFalse(home.isGrayscaleOn.value)
+        advanceUntilIdle()
+
+        assertEquals(listOf(15), breaks)
+        assertFalse(grayscale.grayscaleEnabled)
+        assertTrue(home.showNotificationPrompt.value)
+        assertTrue(intervalCommands.isEmpty())
+    }
+
+    @Test
+    fun `a break and a normal restore at the same time belong to different cards`() {
+        val wall = Instant.parse("2026-04-13T05:14:00Z").toEpochMilli()
+        val end = ColorEnd(wall + 300_000, grayReturns = true, elapsedDeadline = 301_000)
+        val onBreak = end.copy(breakEndMillis = end.wallMillis)
+        assertEquals(
+            HomeCountdownText(breakLine = "Color break until 5:19 AM.", refreshAfterMillis = 300_000),
+            homeCountdownText(onBreak, 1_000, wall, ZoneOffset.UTC, false),
+        )
+        assertEquals(
+            HomeCountdownText(restoreLine = "Comes back at 5:19 AM."),
+            homeCountdownText(end, 1_000, wall, ZoneOffset.UTC, false),
+        )
+
+        // Resume with one minute elapsed, a changed clock, a new time zone and 24-hour time.
+        val resumed = wall + 2 * 60_000
+        assertEquals(
+            HomeCountdownText(breakLine = "Color break until 10:50.", refreshAfterMillis = 240_000),
+            homeCountdownText(onBreak, 61_000, resumed, ZoneId.of("Asia/Kolkata"), true),
+        )
+        assertEquals(
+            HomeCountdownText(restoreLine = "Comes back at 05:20."),
+            homeCountdownText(end, 61_000, resumed, ZoneOffset.UTC, true),
+        )
+    }
+
+    @Test
+    fun `a schedule can end a break without turning grayscale on or start a later restore`() {
+        val at = Instant.parse("2026-04-13T05:19:00Z").toEpochMilli()
+        val end = ColorEnd(at, grayReturns = false, breakEndMillis = at)
+        fun text(value: ColorEnd) = homeCountdownText(value, 0, at - 60_000, ZoneOffset.UTC, false)
+        assertEquals(HomeCountdownText(breakLine = "Color break ends at 5:19 AM. Color stays on."), text(end))
+        assertEquals(
+            HomeCountdownText(breakLine = "Color break until 5:19 AM.", refreshAfterMillis = 60_000),
+            text(end.copy(grayReturns = true)),
+        )
+        assertEquals(
+            HomeCountdownText(
+                breakLine = "Color break ends at 5:19 AM. Grayscale returns at 5:24 AM.",
+                refreshAfterMillis = 360_000,
+            ),
+            text(end.copy(wallMillis = at + 300_000, grayReturns = true)),
+        )
+    }
+
+    @Test
+    fun `a due break waiting for the alarm gives no stale time or further wakeup`() {
+        val end = ColorEnd(60_000, grayReturns = true, breakEndMillis = 60_000, elapsedDeadline = 2_000)
+        for (now in listOf(2_000L, 2_001L)) {
+            assertEquals(
+                HomeCountdownText(breakLine = "Grayscale is coming back."),
+                homeCountdownText(end, now, 10_000, ZoneOffset.UTC, true),
+            )
+        }
+    }
+
+    @Test
+    fun `one tap of the grayscale switch ends color without changing automatic restore`() = runTest {
+        grayscale.grayscaleEnabled = true
+        val home = vm()
+        home.takeColorBreak(5)
+        advanceUntilIdle()
+        assertFalse(home.isGrayscaleOn.value)
+        home.toggleGrayscale()
+        advanceUntilIdle()
+        assertTrue(home.isGrayscaleOn.value)
+        assertTrue(grayscale.grayscaleEnabled)
+        assertEquals(listOf(5), breaks)
+        assertTrue(intervalCommands.isEmpty())
+    }
+
+    @Test
+    fun `a failed color break is retried as a break, never as a plain switch off`() = runTest {
+        grayscale.grayscaleEnabled = true
+        val home = vm(notificationsAllowed = false)
+        grayscale.failWrites = true
+        home.takeColorBreak(5)
+        advanceUntilIdle()
+        assertEquals(false, home.toggleFailedTarget.value)
+        assertTrue(home.isGrayscaleOn.value)
+        assertFalse(home.showNotificationPrompt.value)
+
+        grayscale.failWrites = false
+        home.retryFailedToggle()
+        advanceUntilIdle()
+
+        assertEquals(listOf(5, 5), breaks)
+        assertEquals(null, home.toggleFailedTarget.value)
+    }
+
+    @Test
+    fun `a color break tapped while gray is still being written stays a break`() = runTest {
+        val home = vm()
+        grayscale.duringWrite = {
+            grayscale.duringWrite = {}
+            home.takeColorBreak(30)
+        }
+        home.toggleGrayscale()
+        advanceUntilIdle()
+
+        assertEquals(listOf(30), breaks)
+        assertFalse(grayscale.grayscaleEnabled)
     }
 
     @Test

@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.princeyadav.grayout.MainActivity
@@ -35,7 +36,7 @@ class EnforcementAlarmReceiver : BroadcastReceiver() {
                 // Repair a crash between durable publication and OS registration.
                 // The current identity/deadline is retained; cleared, old-boot, or
                 // changed-interval records cannot be revived by a stale delivery.
-                if (interval > 0 && alarmState.generation() != null) alarmState.deadline(boot, interval)?.let {
+                if (alarmState.generation() != null) alarmState.deadline(boot, interval)?.let {
                     if (context.autoRestoreAllowedAt(restoreWallMillis(it))) {
                         scheduleEnforcementAlarmAtElapsed(context, it, interval)
                     } else {
@@ -46,10 +47,13 @@ class EnforcementAlarmReceiver : BroadcastReceiver() {
                 return
             }
             val grayscale = GrayscaleManager(context)
+            val onBreak = alarmState.breakDeadline(boot) != null
             val inWindow = context.inScheduleWindowAt(System.currentTimeMillis())
             val result = applyEnforcementTick(
                 enforcementPrefs, ExclusionPrefs(prefs), grayscale,
                 restoreMomentInWindow = inWindow,
+                onBreak = onBreak,
+                isScreenOn = { context.getSystemService(PowerManager::class.java).isInteractive },
             )
             // The alarm that fired is spent, but its non-one-shot PendingIntent token
             // survives, and hasPendingEnforcementAlarm() (used by the service's re-arm
@@ -59,15 +63,16 @@ class EnforcementAlarmReceiver : BroadcastReceiver() {
             // already on) we cancel the spent token so that check stays honest.
             when (result) {
                 EnforcementTickResult.WriteFailed ->
-                    onWriteFailed(context, enforcementPrefs.getInterval(), grayscale)
+                    onWriteFailed(context, enforcementPrefs.getInterval(), onBreak, grayscale)
                 else -> {
                     cancelEnforcementAlarm(context)
                     // A late (inexact/Doze) delivery past the window end: let the service
                     // replace its "comes back around" countdown with the waiting text. The same
                     // goes for a countdown that ended inside a kept-in-color app: no setting
-                    // changes there, so the service would not hear about it.
+                    // changes there, so the service would not hear about it. After a break the
+                    // service also has to stop, which clears an old "permission lost" notification.
                     val waiting = enforcementPrefs.isOnlyDuringSchedules() && !inWindow
-                    if (waiting || result == EnforcementTickResult.Skipped) refreshServiceNotification(context)
+                    if (waiting || onBreak || result == EnforcementTickResult.Skipped) refreshServiceNotification(context)
                 }
             }
         }
@@ -98,10 +103,16 @@ class EnforcementAlarmReceiver : BroadcastReceiver() {
      *    badge (it counts a missing WRITE_SECURE_SETTINGS) routes on to ADB setup;
      *    recovery itself no longer depends on the tap, since the retry auto-recovers.
      */
-    private fun onWriteFailed(context: Context, intervalMinutes: Int, grayscale: GrayscaleController) {
+    private fun onWriteFailed(
+        context: Context,
+        intervalMinutes: Int,
+        onBreak: Boolean,
+        grayscale: GrayscaleController,
+    ) {
         val canWrite = grayscale.canWriteSecureSettings()
-        if (intervalMinutes > 0) {
-            val delayMs = writeRetryDelayMs(intervalMinutes * 60_000L, canWrite)
+        if (intervalMinutes > 0 || onBreak) {
+            // A break is over at its own time, so it does not wait a whole interval to try again.
+            val delayMs = writeRetryDelayMs((if (onBreak) 1 else intervalMinutes) * 60_000L, canWrite)
             val retryAt = System.currentTimeMillis() + delayMs
             // A retry (including the permission backoff) that would land after the
             // schedule window ends must not be armed when restore is schedule-only.
@@ -127,7 +138,7 @@ class EnforcementAlarmReceiver : BroadcastReceiver() {
         )
         val notification = NotificationCompat.Builder(context, GrayoutService.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile)
-            .setContentTitle("Automatic restore paused")
+            .setContentTitle("Grayscale could not turn on")
             .setContentText("Grayscale permission lost. Tap to fix.")
             .setContentIntent(contentIntent)
             .setOngoing(true)
@@ -165,7 +176,10 @@ fun applyEnforcementTick(
     exclusionPrefs: ExclusionPrefs,
     grayscale: GrayscaleController,
     restoreMomentInWindow: Boolean = true,
+    onBreak: Boolean = false,
+    isScreenOn: () -> Boolean = { true },
 ): EnforcementTickResult = synchronized(GrayscaleStateLock) {
+    if (onBreak) return@synchronized endOfColorBreak(exclusionPrefs, grayscale, isScreenOn)
     val restore = shouldAutoRestore(
         intervalMinutes = enforcementPrefs.getInterval(),
         onlyDuringSchedules = enforcementPrefs.isOnlyDuringSchedules(),
@@ -197,11 +211,12 @@ fun shouldAutoRestore(
 
 /**
  * Schedule-coverage gate for an automatic restore landing at [wallMillis]. Always true
- * unless the user turned on "Only during schedules".
+ * unless the user turned on "Only during schedules", and for a color break even then:
+ * the user asked for that one restore.
  */
 internal fun Context.autoRestoreAllowedAt(wallMillis: Long): Boolean =
     !EnforcementPrefs(getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)).isOnlyDuringSchedules() ||
-        inScheduleWindowAt(wallMillis)
+        enforcementAlarmState().breakDeadline(bootCount()) != null || inScheduleWindowAt(wallMillis)
 
 /** Wall-clock instant of an elapsed-realtime alarm deadline. Overdue deadlines fire now, so they read as now. */
 internal fun restoreWallMillis(

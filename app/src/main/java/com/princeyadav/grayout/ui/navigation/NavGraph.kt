@@ -45,6 +45,7 @@ import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayscaleManager
 import com.princeyadav.grayout.service.GrayoutService
 import com.princeyadav.grayout.service.UsageAccess
+import com.princeyadav.grayout.service.isOnColorBreak
 import com.princeyadav.grayout.service.shouldServiceRun
 import com.princeyadav.grayout.ui.components.AdbCommandSheet
 import com.princeyadav.grayout.ui.rememberSecureSettingsPermission
@@ -186,7 +187,7 @@ fun GrayoutNavGraph(
             val toggleFailedTarget by homeViewModel.toggleFailedTarget.collectAsStateWithLifecycle()
             var showSetup by remember { mutableStateOf(false) }
             val showNotificationPrompt by homeViewModel.showNotificationPrompt.collectAsStateWithLifecycle()
-            val restoreAtElapsed by homeViewModel.restoreAtElapsed.collectAsStateWithLifecycle()
+            val colorEnd by homeViewModel.colorEnd.collectAsStateWithLifecycle()
             val onlyDuringSchedules by homeViewModel.onlyDuringSchedules.collectAsStateWithLifecycle()
             val notificationPermission = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission(),
@@ -208,6 +209,7 @@ fun GrayoutNavGraph(
                 excludedAppCount = excludedAppCount,
                 isUsageAccessGranted = isUsageAccessGrantedHome,
                 onToggle = homeViewModel::toggleGrayscale,
+                onTakeColorBreak = homeViewModel::takeColorBreak,
                 onEnforcementIntervalChange = homeViewModel::setEnforcementInterval,
                 onNavigateToExclusions = { navController.navigate(Routes.EXCLUSION_LIST) },
                 onNavigateToSchedules = {
@@ -227,7 +229,7 @@ fun GrayoutNavGraph(
                 onShowSetup = { showSetup = true },
                 onRetryToggle = homeViewModel::retryFailedToggle,
                 onFixUsageAccess = { openUsageAccessSettings(context) },
-                restoreAtElapsed = restoreAtElapsed,
+                colorEnd = colorEnd,
                 onlyDuringSchedules = onlyDuringSchedules,
                 onOnlyDuringSchedulesChange = homeViewModel::setOnlyDuringSchedules,
                 showNotificationPrompt = showNotificationPrompt,
@@ -388,6 +390,8 @@ fun GrayoutNavGraph(
                 )
             }
             var excludedCountSettings by remember { mutableIntStateOf(exclusionPrefsSettings.getExcludedCount()) }
+            // A break starts and ends with a grayscale change, a service change, or both.
+            val isOnBreak = remember(isGrayscaleOnSettings, isServiceRunning) { context.isOnColorBreak() }
             val versionName = remember(context) { installedVersionName(context) }
             val isAdbPermissionGranted by rememberSecureSettingsPermission()
             val isAnyScheduleEnabled by remember(context) {
@@ -408,7 +412,7 @@ fun GrayoutNavGraph(
             SettingsScreen(
                 isGrayscaleOn = isGrayscaleOnSettings,
                 isServiceRunning = isServiceRunning,
-                isServiceExpected = shouldServiceRun(enforcementInterval, excludedCountSettings),
+                isServiceExpected = shouldServiceRun(enforcementInterval, excludedCountSettings, isOnBreak),
                 isAnyScheduleEnabled = isAnyScheduleEnabled,
                 versionName = versionName,
                 isAdbPermissionGranted = isAdbPermissionGranted,

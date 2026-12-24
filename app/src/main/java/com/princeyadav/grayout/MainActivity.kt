@@ -37,6 +37,7 @@ import com.princeyadav.grayout.service.ExclusionPrefs
 import com.princeyadav.grayout.service.GrayscaleManager
 import com.princeyadav.grayout.service.GrayoutService
 import com.princeyadav.grayout.service.shouldServiceRun
+import com.princeyadav.grayout.service.startColorBreak
 import com.princeyadav.grayout.ui.components.BottomNavBar
 import com.princeyadav.grayout.ui.navigation.GrayoutNavGraph
 import com.princeyadav.grayout.ui.navigation.Routes
@@ -84,7 +85,7 @@ class MainActivity : ComponentActivity() {
             },
             ioDispatcher = Dispatchers.IO,
             serviceRunning = GrayoutService.isRunning,
-            restoreAtElapsed = GrayoutService.restoreAtElapsed,
+            colorEnd = GrayoutService.colorEnd,
             onEnforcementIntervalChanged = { interval ->
                 applicationContext.startForegroundService(
                     Intent(applicationContext, GrayoutService::class.java)
@@ -93,6 +94,7 @@ class MainActivity : ComponentActivity() {
                 )
             },
             is24HourFormat = { DateFormat.is24HourFormat(applicationContext) },
+            startColorBreak = { minutes -> startColorBreak(applicationContext, minutes) },
             notificationsAllowed = { NotificationManagerCompat.from(applicationContext).areNotificationsEnabled() },
             onRestoreSettingsChanged = {
                 if (enforcementPrefs.getInterval() > 0) {
@@ -183,8 +185,8 @@ class MainActivity : ComponentActivity() {
     private fun startBackgroundWork() {
         if (backgroundWorkStarted) return
         backgroundWorkStarted = true
-        // With restore off and no app kept in color, the service would only start to stop itself.
-        if (shouldServiceRun(enforcementPrefs.getInterval(), exclusionPrefs.getExcludedCount())) {
+        // A color break needs the service even with restore off and no app kept in color.
+        if (shouldServiceRun()) {
             // Notifications are asked for in context (first time automatic restore is turned on), not here.
             startForegroundServiceSafely(Intent(this, GrayoutService::class.java))
         }

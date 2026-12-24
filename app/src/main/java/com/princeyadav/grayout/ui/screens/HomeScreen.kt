@@ -1,6 +1,7 @@
 package com.princeyadav.grayout.ui.screens
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +37,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,13 +62,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.princeyadav.grayout.R
 import com.princeyadav.grayout.logic.TodayState
-import com.princeyadav.grayout.model.formatTime
+import com.princeyadav.grayout.service.ColorEnd
 import com.princeyadav.grayout.service.EnforcementPrefs
-import com.princeyadav.grayout.service.restoreWallMillis
 import com.princeyadav.grayout.ui.components.Chevron
 import com.princeyadav.grayout.ui.components.GrayoutCard
 import com.princeyadav.grayout.ui.components.GrayoutToggle
@@ -77,8 +80,10 @@ import com.princeyadav.grayout.ui.theme.BrandAccent
 import com.princeyadav.grayout.ui.rememberIs24HourFormat
 import com.princeyadav.grayout.ui.theme.GrayoutTheme
 import com.princeyadav.grayout.viewmodel.HomeActiveSchedule
+import com.princeyadav.grayout.viewmodel.HomeCountdownText
 import com.princeyadav.grayout.viewmodel.HomeScheduleLine
-import java.time.Instant
+import com.princeyadav.grayout.viewmodel.homeCountdownText
+import kotlinx.coroutines.delay
 import java.time.ZoneId
 
 @Composable
@@ -88,6 +93,7 @@ internal fun HomeScreen(
     excludedAppCount: Int,
     isUsageAccessGranted: Boolean,
     onToggle: () -> Unit,
+    onTakeColorBreak: (Int) -> Unit,
     onEnforcementIntervalChange: (Int) -> Unit,
     onNavigateToExclusions: () -> Unit,
     onNavigateToSchedules: () -> Unit,
@@ -103,7 +109,7 @@ internal fun HomeScreen(
     onShowSetup: () -> Unit,
     onRetryToggle: () -> Unit,
     onFixUsageAccess: () -> Unit,
-    restoreAtElapsed: Long?,
+    colorEnd: ColorEnd?,
     onlyDuringSchedules: Boolean,
     onOnlyDuringSchedulesChange: (Boolean) -> Unit,
     showNotificationPrompt: Boolean,
@@ -112,6 +118,9 @@ internal fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val dimens = GrayoutTheme.dimens
+    val countdown = if (isPermissionGranted && !isGrayscaleOn && colorEnd != null) {
+        restoreTimeText(colorEnd)
+    } else null
 
     Column(
         modifier = modifier
@@ -126,11 +135,13 @@ internal fun HomeScreen(
         if (isPermissionGranted) {
             StatusCard(
                 isGrayscaleOn = isGrayscaleOn,
+                breakLine = countdown?.breakLine,
                 scheduleLine = scheduleLine,
                 today = today,
                 coveredToday = coveredToday,
                 toggleFailedTarget = toggleFailedTarget,
                 onToggle = onToggle,
+                onTakeColorBreak = onTakeColorBreak,
                 onRetryToggle = onRetryToggle,
                 onScheduleClick = onNavigateToSchedules,
             )
@@ -142,7 +153,7 @@ internal fun HomeScreen(
 
         RestoreCard(
             enforcementInterval = enforcementInterval,
-            restoreAtElapsed = restoreAtElapsed.takeIf { !isGrayscaleOn },
+            restoreLine = countdown?.restoreLine,
             onIntervalChange = onEnforcementIntervalChange,
             onlyDuringSchedules = onlyDuringSchedules,
             onOnlyDuringSchedulesChange = onOnlyDuringSchedulesChange,
@@ -231,11 +242,13 @@ private fun SetupCard(onShowSetup: () -> Unit) {
 @Composable
 private fun StatusCard(
     isGrayscaleOn: Boolean,
+    breakLine: String?,
     scheduleLine: HomeScheduleLine?,
     today: TodayState?,
     coveredToday: TodayState,
     toggleFailedTarget: Boolean?,
     onToggle: () -> Unit,
+    onTakeColorBreak: (Int) -> Unit,
     onRetryToggle: () -> Unit,
     onScheduleClick: () -> Unit,
 ) {
@@ -269,9 +282,20 @@ private fun StatusCard(
                 )
             }
 
+            if (breakLine != null) {
+                Text(
+                    text = breakLine,
+                    style = typography.bodyMedium,
+                    color = colors.text,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+
             if (toggleFailedTarget != null) {
                 ToggleFailureRow(target = toggleFailedTarget, onRetry = onRetryToggle)
             }
+
+            if (isGrayscaleOn) ColorBreakRow(onTakeColorBreak)
 
             HorizontalDivider(
                 thickness = 1.dp,
@@ -280,6 +304,33 @@ private fun StatusCard(
             )
 
             ScheduleRow(line = scheduleLine, today = today, coveredToday = coveredToday, onClick = onScheduleClick)
+        }
+    }
+}
+
+/** Color for a few minutes; gray comes back by itself. The pills wrap when the font or display is large. */
+@Composable
+private fun ColorBreakRow(onTakeColorBreak: (Int) -> Unit) {
+    val dimens = GrayoutTheme.dimens
+    val view = LocalView.current
+    Spacer(modifier = Modifier.height(dimens.tightGap))
+    Text(
+        text = "Take a color break",
+        style = GrayoutTheme.typography.caption,
+        color = GrayoutTheme.colors.textMuted,
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(dimens.tightGap)) {
+        EnforcementPrefs.BREAK_OPTIONS.forEach { minutes ->
+            PillButton(
+                label = "$minutes min",
+                // Narrower than other pills, so three fit one row on a 320dp screen.
+                horizontalPadding = dimens.cardGap,
+                onClickLabel = "Take a color break",
+                onClick = {
+                    view.performHaptic(HapticAction.Toggle)
+                    onTakeColorBreak(minutes)
+                },
+            )
         }
     }
 }
@@ -442,8 +493,7 @@ private fun ToggleFailureRow(target: Boolean, onRetry: () -> Unit) {
 @Composable
 private fun RestoreCard(
     enforcementInterval: Int,
-    /** When the running countdown ends, or null when there is none. */
-    restoreAtElapsed: Long?,
+    restoreLine: String?,
     onIntervalChange: (Int) -> Unit,
     onlyDuringSchedules: Boolean,
     onOnlyDuringSchedulesChange: (Boolean) -> Unit,
@@ -476,7 +526,7 @@ private fun RestoreCard(
                             // Before setup nothing can turn grayscale on yet, so no line may imply it already works.
                             !isPermissionGranted -> "Takes effect after setup."
                             enforcementInterval <= 0 -> "Schedules still apply."
-                            restoreAtElapsed != null -> "Comes back at ${restoreTimeText(restoreAtElapsed)}."
+                            restoreLine != null -> restoreLine
                             onlyDuringSchedules -> "Only during schedules."
                             else -> "Turns grayscale back on."
                         },
@@ -574,7 +624,7 @@ private fun RestoreCard(
     }
 }
 
-/** Asked once, right after automatic restore is first turned on, instead of at app launch. */
+/** Asked once, right after the first automatic restore or color break, instead of at app launch. */
 @Composable
 private fun NotificationPromptCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
     val colors = GrayoutTheme.colors
@@ -599,19 +649,27 @@ private fun NotificationPromptCard(onAllow: () -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-/** The countdown's end as a clock time. Read again on resume, so a new clock or time zone shows up. */
+/** Re-read both clocks and the time zone on resume. Wake once if a break runs past its end. */
 @Composable
-private fun restoreTimeText(restoreAtElapsed: Long): String {
+private fun restoreTimeText(end: ColorEnd): HomeCountdownText {
     val is24Hour = rememberIs24HourFormat()
-    var resumes by remember { mutableIntStateOf(0) }
+    var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
-        resumes++
+        refresh++
         onPauseOrDispose {}
     }
-    return remember(restoreAtElapsed, is24Hour, resumes) {
-        val at = Instant.ofEpochMilli(restoreWallMillis(restoreAtElapsed)).atZone(ZoneId.systemDefault())
-        formatTime(at.hour, at.minute, is24Hour)
+    val text = remember(end, is24Hour, refresh) {
+        homeCountdownText(
+            end, SystemClock.elapsedRealtime(), System.currentTimeMillis(), ZoneId.systemDefault(), is24Hour,
+        )
     }
+    text.refreshAfterMillis?.let { remaining ->
+        LaunchedEffect(end, refresh) {
+            delay(remaining)
+            refresh++
+        }
+    }
+    return text
 }
 
 private fun intervalLabel(minutes: Int): String = if (minutes == 0) "Off" else "$minutes min"
@@ -727,14 +785,20 @@ internal fun TextAction(label: String, onClick: () -> Unit) {
 
 /** Outlined (or filled when [primary]) pill action, like Home's "Change". Shared with the exclusions banner. */
 @Composable
-internal fun PillButton(label: String, primary: Boolean = false, onClick: () -> Unit) {
+internal fun PillButton(
+    label: String,
+    primary: Boolean = false,
+    horizontalPadding: Dp = GrayoutTheme.dimens.sectionGap,
+    onClickLabel: String? = null,
+    onClick: () -> Unit,
+) {
     val colors = GrayoutTheme.colors
     val dimens = GrayoutTheme.dimens
     val shape = RoundedCornerShape(dimens.radiusFull)
     Box(
         modifier = Modifier
             .heightIn(min = dimens.minTouch)
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -746,7 +810,7 @@ internal fun PillButton(label: String, primary: Boolean = false, onClick: () -> 
                     if (primary) Modifier.background(colors.text, shape)
                     else Modifier.border(1.dp, colors.controlOutline, shape),
                 )
-                .padding(horizontal = dimens.sectionGap, vertical = dimens.tightGap),
+                .padding(horizontal = horizontalPadding, vertical = dimens.tightGap),
         )
     }
 }

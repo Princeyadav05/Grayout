@@ -13,9 +13,20 @@ import java.util.UUID
 internal class EnforcementAlarmState(private val prefs: SharedPreferences) {
     fun deadline(bootCount: Int, intervalMinutes: Int? = null): Long? =
         if (bootCount >= 0 && prefs.getInt(BOOT, -1) == bootCount && prefs.contains(DEADLINE) &&
-            (intervalMinutes == null || prefs.getInt(INTERVAL, -1) == intervalMinutes)) {
+            (intervalMinutes == null || prefs.getBoolean(BREAK, false) ||
+                prefs.getInt(INTERVAL, -1) == intervalMinutes)) {
             prefs.getLong(DEADLINE, 0L)
         } else null
+
+    /**
+     * The deadline when the countdown is a color break: it runs once, whatever the restore interval
+     * or "Only during schedules" say.
+     */
+    fun breakDeadline(bootCount: Int): Long? = deadline(bootCount).takeIf { prefs.getBoolean(BREAK, false) }
+
+    /** A restart ended the break: its deadline counts from a clock that has started again. */
+    fun isBreakFromEarlierBoot(bootCount: () -> Int): Boolean =
+        prefs.getBoolean(BREAK, false) && bootCount().let { it >= 0 && prefs.getInt(BOOT, -1) != it }
 
     fun hasRecord(): Boolean = prefs.contains(DEADLINE) || prefs.contains(BOOT) ||
         prefs.contains(INTERVAL) || prefs.contains(GENERATION)
@@ -25,7 +36,7 @@ internal class EnforcementAlarmState(private val prefs: SharedPreferences) {
     fun generation(): String? = prefs.getString(GENERATION, null)
 
     fun acceptsDelivery(generation: String?, bootCount: Int, intervalMinutes: Int, nowElapsedMs: Long): Boolean {
-        if (intervalMinutes <= 0) return false
+        if (intervalMinutes <= 0 && breakDeadline(bootCount) == null) return false
         if (generation == null) {
             // Older APKs had action-only alarms. Once we register or cancel a
             // new-format alarm, those payloads can never become trusted again.
@@ -40,7 +51,13 @@ internal class EnforcementAlarmState(private val prefs: SharedPreferences) {
         return nowElapsedMs >= deadline
     }
 
-    fun save(deadlineElapsedMs: Long, bootCount: Int, intervalMinutes: Int): String {
+    /** Moving or re-registering a running break keeps it a break, so [isBreak] defaults to that. */
+    fun save(
+        deadlineElapsedMs: Long,
+        bootCount: Int,
+        intervalMinutes: Int,
+        isBreak: Boolean = breakDeadline(bootCount) != null,
+    ): String {
         val generation = generation()?.takeIf { deadline(bootCount, intervalMinutes) == deadlineElapsedMs }
             ?: UUID.randomUUID().toString()
         // Permission revocation can kill the process immediately after registration.
@@ -48,7 +65,7 @@ internal class EnforcementAlarmState(private val prefs: SharedPreferences) {
         // Do not return early for equal in-memory values: an earlier failed
         // commit may have updated memory without making those values durable.
         check(prefs.edit().putLong(DEADLINE, deadlineElapsedMs).putInt(BOOT, bootCount)
-            .putInt(INTERVAL, intervalMinutes).putString(GENERATION, generation)
+            .putInt(INTERVAL, intervalMinutes).putBoolean(BREAK, isBreak).putString(GENERATION, generation)
             .putBoolean(INITIALIZED, true).commit()) {
             "Could not persist enforcement countdown"
         }
@@ -56,7 +73,7 @@ internal class EnforcementAlarmState(private val prefs: SharedPreferences) {
     }
 
     fun clear() {
-        check(prefs.edit().remove(DEADLINE).remove(BOOT).remove(INTERVAL).remove(GENERATION)
+        check(prefs.edit().remove(DEADLINE).remove(BOOT).remove(INTERVAL).remove(BREAK).remove(GENERATION)
             .putBoolean(INITIALIZED, true).commit()) {
             "Could not clear enforcement countdown"
         }
@@ -66,6 +83,7 @@ internal class EnforcementAlarmState(private val prefs: SharedPreferences) {
         const val DEADLINE = "enforcement_alarm_elapsed_deadline"
         const val BOOT = "enforcement_alarm_boot_count"
         const val INTERVAL = "enforcement_alarm_interval_minutes"
+        const val BREAK = "enforcement_alarm_is_break"
         const val GENERATION = "enforcement_alarm_generation"
         const val INITIALIZED = "enforcement_alarm_protocol_initialized"
     }
@@ -82,7 +100,7 @@ internal fun restoreEnforcementAlarm(context: Context) = synchronized(GrayscaleS
     val prefs = context.getSharedPreferences(EnforcementPrefs.PREFS_NAME, Context.MODE_PRIVATE)
     val interval = EnforcementPrefs(prefs).getInterval()
     val state = context.enforcementAlarmState()
-    if (interval <= 0) {
+    if (interval <= 0 && state.breakDeadline(context.bootCount()) == null) {
         cancelEnforcementCountdown(context)
         return@synchronized
     }

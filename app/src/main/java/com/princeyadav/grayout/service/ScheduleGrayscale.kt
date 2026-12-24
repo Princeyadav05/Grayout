@@ -10,14 +10,18 @@ package com.princeyadav.grayout.service
  * when the display write succeeded; failed writes are retained for retry. While
  * the screen is off there is no live exclusion to defer to: apply the requested
  * state and clear the suspended session only after a successful write.
+ *
+ * [endColorBreak] runs after a successful write: the boundary replaces a running break too, so gray
+ * cannot come back after the schedule has ended. A failed write keeps the break's restore armed.
  */
 fun applyScheduleGrayscale(
     enabled: Boolean,
     exclusionPrefs: ExclusionPrefs,
     grayscale: GrayscaleController,
+    endColorBreak: () -> Unit = {},
     isScreenOn: () -> Boolean = { true },
 ): Boolean = synchronized(GrayscaleStateLock) {
-    if (exclusionPrefs.isExcludedAppActive()) {
+    val applied = if (exclusionPrefs.isExcludedAppActive()) {
         exclusionPrefs.setWasGrayscaleOnBeforeExclusion(enabled)
         if (isScreenOn()) {
             restoreExclusionColor(exclusionPrefs, grayscale)
@@ -36,6 +40,8 @@ fun applyScheduleGrayscale(
     } else {
         grayscale.setGrayscale(enabled)
     }
+    if (applied) endColorBreak()
+    applied
 }
 
 /** Keep failed color writes visible to the detector, including across process death. */

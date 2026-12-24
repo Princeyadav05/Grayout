@@ -26,8 +26,9 @@ class GrayscaleToggleTile : TileService() {
         // routes on to ADB setup.
         if (!applyTileTap(GrayscaleManager(this)) { showTile(canWrite = true, isEnabled = it) }) {
             launchSetup()
-        } else if (!GrayoutService.isRunning.value) {
-            // Only the service arms automatic restore after a switch to color.
+        } else if (!GrayoutService.isRunning.value || isOnColorBreak()) {
+            // Only the service arms automatic restore after a switch to color, and ends a break
+            // after a switch to gray.
             startServiceIfNeeded()
         }
     }

@@ -19,7 +19,7 @@ class ToggleActivity : Activity() {
         if (!wrote && !manager.canWriteSecureSettings()) {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } else {
-            // The service arms automatic restore after a switch to color.
+            // The service arms automatic restore after a switch to color, and ends a break after a switch to gray.
             startServiceIfNeeded()
         }
         finish()
