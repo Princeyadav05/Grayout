@@ -250,6 +250,9 @@ class GrayoutService : Service() {
             val excludedCount = exclusionPrefs.getExcludedCount()
             reconcileExclusionOnStart(exclusionPrefs, grayscaleManager, isScreenInteractive)
 
+            // Gray came on while no service was watching, so the countdown is over.
+            if (enforcementAlarmState().hasRecord() && grayscaleManager.isGrayscaleEnabled()) cancelEnforcementAlarm()
+
             // (A) Nothing to do: enforcement off and no excluded apps -> stop fully.
             if (!shouldServiceRun(interval, excludedCount)) {
                 cancelEnforcementAlarm()
