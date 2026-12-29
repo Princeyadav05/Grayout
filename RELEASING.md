@@ -1,6 +1,6 @@
 # Releasing Grayout
 
-Releases are cut from tags. Bump the version in a commit, push `vX.Y.Z`, and `.github/workflows/release.yml` does the rest: builds, signs, publishes. F-Droid picks up the same tag and builds its own copy from source.
+Releases are cut from tags. Bump the version in a commit, push `vX.Y.Z`, and `.github/workflows/release.yml` does the rest: builds, signs, publishes. F-Droid picks up the same tag, builds its own copy from source, and publishes our signed GitHub APK if the two match. Keep the asset name `grayout-vX.Y.Z.apk` and the same signing key, or F-Droid will not publish the version.
 
 ## Before you tag (sanity pass, ~2 min)
 
