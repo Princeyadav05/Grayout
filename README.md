@@ -32,7 +32,9 @@ Screenshots and walkthrough captured from v1.5.0 on an Android 12 emulator with 
 
 ## Install
 
-Download the `.apk` file from the [latest GitHub release](https://github.com/Princeyadav05/Grayout/releases/latest) and open it on your Android device to install.
+Install Grayout from [F-Droid](https://f-droid.org/packages/com.princeyadav.grayout/), which also handles updates.
+
+Or download the `.apk` file from the [latest GitHub release](https://github.com/Princeyadav05/Grayout/releases/latest) and open it on your Android device to install. Both have the same signature, so you can switch between them without reinstalling.
 
 After installing, complete the [one-time ADB setup](#setup) below to enable grayscale control.
 
