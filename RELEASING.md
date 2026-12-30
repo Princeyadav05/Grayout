@@ -21,11 +21,15 @@ First-ever GitHub release is `v1.0.0`.
 
 ## Cut the release
 
-Bump `versionName` and `versionCode` in `app/build.gradle.kts`, merge that to `main`, then tag the merged commit. `versionCode` is `major*10000 + minor*100 + patch` (for example `1.1.0` is `10100`). The release build fails if the tag does not match.
+Bump `versionName` and `versionCode` in `app/build.gradle.kts`, add the F-Droid changelog, merge both to `main`, then tag the merged commit. `versionCode` is `major*10000 + minor*100 + patch` (for example `1.1.0` is `10100`). The release build fails if the tag does not match.
+
+The changelog is `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` (for example `10100.txt`). F-Droid shows it as "What's New". Write it for users, in 500 characters or fewer. It must be in the tagged commit.
 
 ```bash
 # in app/build.gradle.kts: versionCode = 10100, versionName = "1.1.0"
-git commit -am "chore(release): v1.1.0"   # via a PR, like any other change
+# add fastlane/metadata/android/en-US/changelogs/10100.txt
+git add app/build.gradle.kts fastlane
+git commit -m "chore(release): v1.1.0"   # via a PR, like any other change
 git tag v1.1.0
 git push origin v1.1.0
 gh run watch     # optional: follow the workflow live
