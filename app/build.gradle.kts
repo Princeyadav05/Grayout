@@ -18,8 +18,8 @@ android {
         targetSdk = 36
         // Bump both in a release commit before tagging (see RELEASING.md). F-Droid reads these
         // literals from the tagged source, so they must stay plain numbers and strings here.
-        versionCode = 10500
-        versionName = "1.5.0"
+        versionCode = 10600
+        versionName = "1.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
